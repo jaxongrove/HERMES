@@ -33,8 +33,8 @@ test-model: $(IMGS) $(TESTS)
 VERILATOR ?= verilator
 IVERILOG  ?= iverilog
 CXX       ?= g++
-RTL_SRC   := rtl/hermes_core.v rtl/hermes_hostlink.v rtl/hermes_engine.v rtl/hermes_fifo.v rtl/hermes_sram.v
-RTL_ALL   := rtl/tt_um_hermes.v $(RTL_SRC) rtl/hermes_defs.vh
+RTL_SRC   := src/hermes_core.v src/hermes_hostlink.v src/hermes_engine.v src/hermes_fifo.v src/hermes_sram.v
+RTL_ALL   := src/tt_um_hermes.v $(RTL_SRC) src/hermes_defs.vh
 RB        := $(BUILD)/rtl
 VROOT      = $(shell $(VERILATOR) --getenv VERILATOR_ROOT)/include
 RENAME    := -Dpe_reset=model_pe_reset -Dpe_write=model_pe_write -Dpe_read=model_pe_read \
@@ -46,10 +46,10 @@ FUZZ_SEEDS ?= 400
 FUZZ_CLOCKS ?= 5000
 
 rtl-lint:
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -Irtl --top-module tt_um_hermes $(filter %.v,$(RTL_ALL))
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -Isrc --top-module tt_um_hermes $(filter %.v,$(RTL_ALL))
 
 $(VLIB): $(RTL_ALL) | $(BUILD)
-	$(VERILATOR) --cc --build -O2 -j 4 --public-flat-rw -Wno-fatal -Wno-lint -Wno-style -Irtl \
+	$(VERILATOR) --cc --build -O2 -j 4 --public-flat-rw -Wno-fatal -Wno-lint -Wno-style -Isrc \
 	  --top-module hermes_core -Mdir $(RB)/vcore $(RTL_SRC) >/dev/null
 
 $(RB)/model.o: $(MODEL) | $(BUILD)
@@ -69,7 +69,7 @@ $(RB)/fuzz: test/rtl/fuzz.c $(LS_OBJS)
 
 $(RB)/tb_tt: test/rtl/tb_tt.v $(RTL_ALL)
 	@mkdir -p $(RB)
-	$(IVERILOG) -g2005 -Wall -Irtl -o $@ test/rtl/tb_tt.v $(filter %.v,$(RTL_ALL))
+	$(IVERILOG) -g2005 -Wall -Isrc -o $@ test/rtl/tb_tt.v $(filter %.v,$(RTL_ALL))
 
 test-rtl: rtl-lint $(IMGS) $(LS_TESTS) $(RB)/fuzz $(RB)/tb_tt
 	@fail=0; for t in $(LS_TESTS); do echo "== lockstep $$t"; ./$$t || fail=1; done; \
@@ -98,9 +98,9 @@ $(SB)/tt_um_hermes_gl.v: synth/synth.ys $(RTL_ALL) $(PDK)/.fetched
 synth: $(SB)/tt_um_hermes_gl.v
 
 $(SB)/tb_gl: test/rtl/tb_tt.v $(SB)/tt_um_hermes_gl.v synth/gl_cells.py
-	python3 synth/gl_cells.py $(PDK)/sg13g2_stdcell.v $(SB)/sg13g2_stdcell_sim.v
-	$(IVERILOG) -g2005 -DGL -DFUNCTIONAL -o $@ test/rtl/tb_tt.v $(SB)/tt_um_hermes_gl.v $(PDK)/sg13g2_udp.v \
-	  $(SB)/sg13g2_stdcell_sim.v $(PDK)/RM_IHPSG13_1P_256x32_c2_bm_bist.v $(PDK)/RM_IHPSG13_1P_core_behavioral_bm_bist.v 2>/dev/null
+	python3 synth/gl_cells.py $(PDK)/sg13cmos5l_stdcell.v $(SB)/sg13cmos5l_stdcell_sim.v
+	$(IVERILOG) -g2005 -DGL -DFUNCTIONAL -o $@ test/rtl/tb_tt.v $(SB)/tt_um_hermes_gl.v $(PDK)/sg13cmos5l_udp.v \
+	  $(SB)/sg13cmos5l_stdcell_sim.v $(PDK)/RM_IHPSG13_1P_256x32_c2_bm_bist.v $(PDK)/RM_IHPSG13_1P_core_behavioral_bm_bist.v 2>/dev/null
 
 # make sta: timing-driven synthesis (slow lib, 60 MHz target) + OpenSTA in 3 corners and 3 wire-load
 # assumptions; summary in build/synth/sta_summary.txt. Needs OpenSTA: STA=path, or synth/build_opensta.sh.

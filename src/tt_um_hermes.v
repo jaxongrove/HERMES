@@ -1,4 +1,4 @@
-// tt_um_hermes.v - Tiny Tapeout top level for HERMES (8x4 tiles, IHP SG13G2).
+// tt_um_hermes.v - Tiny Tapeout top level for HERMES (8x4 tiles, IHP SG13CMOS5L).
 // ui_in[7]=SCK, ui_in[6]=CSn, ui_in[5]=MOSI, uo_out[7]=MISO (host link); all other pins are
 // routed by the engines' VPSEL inputs and the PINCFG crossbar (docs/hermes_isa.md section 6).
 `default_nettype none

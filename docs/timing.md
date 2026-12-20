@@ -1,6 +1,6 @@
 # HERMES timing report (pre-layout, 60 MHz)
 
-**Result: every timing check is met at 60 MHz in all three IHP SG13G2 corners**, with the SRAM macros' own timing models. The worst case (slow corner) leaves 3.7 ns of a 16.7 ns cycle with no wire load. With pessimistic statistical wire loads it leaves 0.7–1.3 ns. The remaining hold and fanout items are what the Tiny Tapeout / LibreLane flow repairs automatically after clock-tree synthesis. These are pre-layout numbers; the real check is the post-route STA from the first TT hardening run ([WIP W19](../WIP.md)).
+**Result: every timing check is met at 60 MHz in all three IHP SG13CMOS5L corners (the Tiny Tapeout shuttle PDK)**, with the SRAM macros' own timing models. The worst case (slow corner) leaves 3.7 ns of a 16.7 ns cycle with no wire load. With pessimistic statistical wire loads it leaves 0.7–1.3 ns. The remaining hold and fanout items are what the Tiny Tapeout / LibreLane flow repairs automatically after clock-tree synthesis. These are pre-layout numbers; the real check is the post-route STA from the first TT hardening run ([WIP W19](../WIP.md)).
 
 Reproduce with `make sta` (it needs OpenSTA; `synth/build_opensta.sh` builds it). The summary goes to `build/synth/sta_summary.txt`.
 
@@ -9,7 +9,7 @@ Reproduce with `make sta` (it needs OpenSTA; `synth/build_opensta.sh` builds it)
 | Item | Setting |
 |---|---|
 | Netlist | `synth/synth_timing.ys`: Yosys, ABC mapped to the **slow** IHP library with a 16.667 ns delay target, then buffered and resized (`synth/abc_timing.script`) |
-| Libraries | `sg13g2_stdcell` slow 1.08 V 125 °C, typ 1.20 V 25 °C, fast 1.32 V −40 °C, plus `RM_IHPSG13_1P_256x32_c2_bm_bist` at matching corners (fast SRAM lib is −55 °C) |
+| Libraries | `sg13cmos5l_stdcell` (re-run Dec 20 2026: identical numbers to `sg13g2_stdcell`, the cells and their characterisation are the same) slow 1.08 V 125 °C, typ 1.20 V 25 °C, fast 1.32 V −40 °C, plus `RM_IHPSG13_1P_256x32_c2_bm_bist` at matching corners (fast SRAM lib is −55 °C) |
 | Analyser | OpenSTA (The-OpenROAD-Project), built from source |
 | Clock | 60 MHz (16.667 ns), ideal (pre-CTS). Uncertainty: 0.5 ns setup, 0.25 ns hold; 0.15 ns clock transition |
 | I/O | 4 ns input and output delay (TT mux + pad budget), `buf_2` input drive, 20 fF output load |

@@ -1,6 +1,6 @@
 # Pre-layout stand-in for the resizer: buffer every high-fanout net (Yosys/ABC leave flop
 # outputs and the reset net unbuffered, which no real flow would). Builds trees of
-# sg13g2_buf_8 with at most MAXFO loads per driver, using OpenSTA's netlist-edit commands.
+# sg13cmos5l_buf_8 with at most MAXFO loads per driver, using OpenSTA's netlist-edit commands.
 set MAXFO 12
 set nbuf 0
 proc loads_of {net} {
@@ -22,7 +22,7 @@ proc split_net {net} {
     foreach g $groups {
       incr nbuf
       set bn "stabuf_$nbuf"
-      make_instance $bn sg13g2_stdcell_${::sta_lib}/sg13g2_buf_8
+      make_instance $bn sg13cmos5l_stdcell_${::sta_lib}/sg13cmos5l_buf_8
       make_net ${bn}_n
       connect_pin ${bn}_n $bn/X
       foreach p $g {

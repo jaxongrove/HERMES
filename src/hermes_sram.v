@@ -1,5 +1,5 @@
 // hermes_sram.v - 256 x 32 single-port synchronous SRAM (microcode store).
-// Behavioural model for simulation; `define IHP_SRAM to use the IHP SG13G2
+// Behavioural model for simulation; `define IHP_SRAM to use the IHP
 // RM_IHPSG13_1P_256x32 macro instead (integration in the hardening flow).
 // Read: dout shows mem[addr] from the previous clock edge. Write: dout undefined next cycle.
 `default_nettype none

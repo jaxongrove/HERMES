@@ -1,12 +1,12 @@
 # HERMES
 
-**A reprogrammable protocol-emulator ASIC** for the [Jane Street Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/), targeting **IHP SG13G2 130 nm (CMOS5L)** through [Tiny Tapeout](https://tinytapeout.com) on an 8x4-tile die (about 1 mm²).
+**A reprogrammable protocol-emulator ASIC** for the [Jane Street Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/), targeting **IHP SG13CMOS5L 130 nm** through [Tiny Tapeout](https://tinytapeout.com) on an 8x4-tile die (about 1 mm²).
 
 > *Hermes: quick-witted trickster, messenger of the gods, negotiator.* The chip moves bits at high frequency, adapts to whatever protocol it's given, and negotiates between them.
 
 HERMES has no UART block, SPI block or I2C block. It has **four small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`rtl/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13G2 netlist. All pass. Mutation testing: 22/22 model bugs and 35/35 RTL bugs caught. First synthesis: ~650k µm² including the 4 SRAM macros, and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`src/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13CMOS5L netlist. All pass. Mutation testing: 22/22 model bugs and 35/35 RTL bugs caught. First synthesis: ~650k µm² including the 4 SRAM macros, and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
 
 ---
 
@@ -75,9 +75,12 @@ Every ✅ below passes on the golden model **and** on the RTL in lockstep (same 
 | [`docs/plan/`](docs/plan/) | Competition constraints, architecture trade study, schedule |
 | [`WIP.md`](WIP.md) | Deferred work items, reviewed at every milestone |
 | `model/` | C cycle-accurate golden model (`hermes_model.c`) |
-| [`rtl/`](rtl/) | Verilog RTL: `tt_um_hermes.v` (Tiny Tapeout top), `hermes_core.v` (registers, crossbar, link ring), `hermes_engine.v`, `hermes_hostlink.v`, `hermes_fifo.v`, `hermes_sram.v` (IHP `RM_IHPSG13_1P_256x32` macro or behavioural model) |
+| [`src/`](src/) | Verilog RTL: `tt_um_hermes.v` (Tiny Tapeout top), `hermes_core.v` (registers, crossbar, link ring), `hermes_engine.v`, `hermes_hostlink.v`, `hermes_fifo.v`, `hermes_sram.v` (IHP `RM_IHPSG13_1P_256x32` macro or behavioural model) |
+| [`info.yaml`](info.yaml), [`src/config.json`](src/config.json) | Tiny Tapeout project info (8x4 tiles, 60 MHz) and the LibreLane config: 4 SRAM macros placed, PDN stripes on the macros' power columns |
+| `librelane_plugin_sram_pdn.py`, `odb_stripes.py`, `src/pdn_cfg.tcl`, `src/sram_bb.v` | SRAM power hookup step and macro black box, from TinyTapeout/ttihp-cmos5l-sram-example (Apache-2.0) |
+| `test/test.py`, `test/tb.v`, `test/Makefile` | cocotb pin-level test that TT's GitHub Actions run on the RTL and on the hardened gate-level netlist |
 | `test/rtl/` | RTL verification: `lockstep.cpp` (model vs RTL every clock), `fuzz.c` (random programs), `tb_tt.v` (pin-level, Icarus and gate-level) |
-| `synth/` | Yosys scripts (area and timing-driven) for IHP SG13G2, OpenSTA scripts, PDK fetch, gate-level helpers |
+| `synth/` | Yosys scripts (area and timing-driven) for IHP SG13CMOS5L, OpenSTA scripts, PDK fetch, gate-level helpers |
 | `tools/asm/hasm.py` | Assembler: `.hasm` source to `.img` load image |
 | `programs/` | Example microprograms |
 | `test/model/` | Golden-model testbenches (unit, chip, protocol, system). See [`docs/verification.md`](docs/verification.md) |
@@ -91,9 +94,10 @@ You need `gcc`, `g++`, `make`, `python3`, and for the RTL Verilator (5.x), Icaru
 make test          # model testbenches, then RTL: lint, lockstep re-run of every testbench, fuzz, pin-level test
 make test-model    # golden model only (gcc + python3)
 make test-rtl      # RTL only
-make synth         # Yosys -> IHP SG13G2 cells (downloads the needed PDK views), area in build/synth/stat.txt
+make synth         # Yosys -> IHP SG13CMOS5L cells (downloads the needed PDK views), area in build/synth/stat.txt
 make gl-test       # pin-level test on the gate-level netlist
 make sta           # static timing at 60 MHz, 3 corners (needs OpenSTA: synth/build_opensta.sh)
+cd test && make    # cocotb pin-level test (TT layout; pip install -r test/requirements.txt)
 python3 tools/mutation_test.py      # checks the model testbenches catch 22 injected bugs
 python3 tools/rtl_mutation_test.py  # checks the RTL suite catches injected RTL bugs
 ```
@@ -120,6 +124,10 @@ bit:  out, drive, dec c0, jmp !c0z bit           ; start + 8 data bits, one per 
 
 The `.img` file is plain text with one register write per line: `cfg RR VVVVVVVV` for engine config registers and `uc PP VVVVVVVV` for microcode words. The RP2350 host (or the model's `pe_load_image()`) writes these through the host link.
 
+## Layout (Tiny Tapeout flow)
+
+The repository follows the [TT IHP template](https://github.com/TinyTapeout/ttihp-verilog-template): every push runs the `gds` workflow (LibreLane hardening on `ihp-sg13cmos5l`, then TT precheck, gate-level cocotb test and the GDS viewer), `test` (cocotb on the RTL), `docs` (datasheet from [`docs/info.md`](docs/info.md)) and `hermes` (`make test`). Floorplan v1: the 1724 × 710 µm die with E0/E3's SRAMs in the bottom corners and E1/E2's along the top edge, right of the I/O pins; logic routes on Metal2–Metal4.
+
 ## Roadmap
 
 Deadline: **18 Jan 2027, 23:59 AoE**.
@@ -129,7 +137,8 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 | Dec 20–21 | ✅ Architecture choice, ISA v0.1 → v0.2, golden model, assembler |
 | Dec 20 | ✅ Golden model complete (host link, split duplex, init pins), unit/chip/protocol/system testbenches, I2C + SPI target |
 | Dec 20 | ✅ Full RTL (engines, host link, crossbar, TT top), Verilator lockstep vs the model, fuzzing, pin-level and gate-level tests, first Yosys area |
-| Dec 22–28 | First TT hardening run with the SRAM macros: timing at 60 MHz and routability ([WIP W18/W19](WIP.md)). cocotb port of the pin-level test |
+| Dec 20 | ✅ TT template layout, SRAM macro config, cocotb test, CMOS5L synthesis/STA |
+| Dec 22–28 | First TT hardening runs with the SRAM macros: timing at 60 MHz and routability ([WIP W18/W19/W22](WIP.md)) |
 | Dec 29–Jan 4 | Area/timing fixes from hardening. More protocols (SPI modes 1–3, 1-Wire, WS2812) |
 | Jan 5–11 | Stretch protocols, random and formal tests, timing closure at ≥60 MHz |
 | Jan 12–18 | RTL freeze (Jan 13), gate-level sim, precheck, write-up |

@@ -1,6 +1,6 @@
 # HERMES verification plan and status
 
-The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_isa.md`](hermes_isa.md). Every protocol is proven on the model first. The RTL (`rtl/`) then runs in lockstep against the model, cycle by cycle.
+The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_isa.md`](hermes_isa.md). Every protocol is proven on the model first. The RTL (`src/`) then runs in lockstep against the model, cycle by cycle.
 
 `make test` builds and runs every testbench below (model, then RTL). It exits non-zero on any failure. `make test-model` and `make test-rtl` run the halves; `make synth` and `make gl-test` run synthesis and the gate-level test.
 

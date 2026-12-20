@@ -1,0 +1,58 @@
+# Tiny Tapeout project information
+project:
+  title:        "HERMES"
+  author:       "Jaxon"
+  discord:      ""
+  description:  "Reprogrammable protocol emulator: 4 VLIW protocol engines (UART, SPI, I2C, 1-Wire, WS2812, ...) loaded over SPI"
+  language:     "Verilog"
+  clock_hz:     60000000
+
+  # 8x4 tiles: 1724.16 x 710.64 um on IHP SG13CMOS5L (routing on Metal2-Metal4)
+  tiles: "8x4"
+
+  top_module:  "tt_um_hermes"
+
+  # Source files are in ./src. Keep PROJECT_SOURCES in test/Makefile in sync.
+  source_files:
+    - "tt_um_hermes.v"
+    - "hermes_core.v"
+    - "hermes_hostlink.v"
+    - "hermes_engine.v"
+    - "hermes_fifo.v"
+    - "hermes_sram.v"
+    - "sram_bb.v"
+
+# Engine pins are assigned at run time by the PINCFG crossbar (docs/hermes_isa.md section 6).
+pinout:
+  # Inputs
+  ui[0]: "engine input (VPSEL / crossbar)"
+  ui[1]: "engine input (VPSEL / crossbar)"
+  ui[2]: "engine input (VPSEL / crossbar)"
+  ui[3]: "engine input (VPSEL / crossbar)"
+  ui[4]: "engine input (VPSEL / crossbar)"
+  ui[5]: "host SPI MOSI"
+  ui[6]: "host SPI CSn"
+  ui[7]: "host SPI SCK"
+
+  # Outputs
+  uo[0]: "engine output (PINCFG)"
+  uo[1]: "engine output (PINCFG) / IRQ"
+  uo[2]: "engine output (PINCFG)"
+  uo[3]: "engine output (PINCFG)"
+  uo[4]: "engine output (PINCFG)"
+  uo[5]: "engine output (PINCFG)"
+  uo[6]: "engine output (PINCFG)"
+  uo[7]: "host SPI MISO"
+
+  # Bidirectional pins
+  uio[0]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[1]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[2]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[3]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[4]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[5]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[6]: "engine I/O (open drain or push-pull, PINCFG)"
+  uio[7]: "engine I/O (open drain or push-pull, PINCFG)"
+
+# Do not change!
+yaml_version: 6

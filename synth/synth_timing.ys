@@ -1,14 +1,14 @@
 # Timing-driven Yosys synthesis for STA: ABC maps against the slow-corner IHP library with a
 # 60 MHz delay target and buffers/upsizes (synth/abc_timing.script). Run: make sta
-read_verilog -DSYNTHESIS -DIHP_SRAM -Irtl rtl/tt_um_hermes.v rtl/hermes_core.v rtl/hermes_hostlink.v rtl/hermes_engine.v rtl/hermes_fifo.v rtl/hermes_sram.v
+read_verilog -DSYNTHESIS -DIHP_SRAM -Isrc src/tt_um_hermes.v src/hermes_core.v src/hermes_hostlink.v src/hermes_engine.v src/hermes_fifo.v src/hermes_sram.v
 read_verilog -lib -DFUNCTIONAL build/pdk/RM_IHPSG13_1P_256x32_c2_bm_bist.v
-read_liberty -lib build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+read_liberty -lib build/pdk/sg13cmos5l_stdcell_typ_1p20V_25C.lib
 hierarchy -check -top tt_um_hermes
 synth -top tt_um_hermes -flatten
-dfflibmap -liberty build/pdk/sg13g2_stdcell_slow_1p08V_125C.lib
-abc -D 16667 -script synth/abc_timing.script -liberty build/pdk/sg13g2_stdcell_slow_1p08V_125C.lib
+dfflibmap -liberty build/pdk/sg13cmos5l_stdcell_slow_1p08V_125C.lib
+abc -D 16667 -script synth/abc_timing.script -liberty build/pdk/sg13cmos5l_stdcell_slow_1p08V_125C.lib
 opt_clean -purge
-hilomap -singleton -hicell sg13g2_tiehi L_HI -locell sg13g2_tielo L_LO
+hilomap -singleton -hicell sg13cmos5l_tiehi L_HI -locell sg13cmos5l_tielo L_LO
 check -assert
-tee -o build/synth/stat_t.txt stat -liberty build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+tee -o build/synth/stat_t.txt stat -liberty build/pdk/sg13cmos5l_stdcell_typ_1p20V_25C.lib
 write_verilog -noattr build/synth/tt_um_hermes_t.v

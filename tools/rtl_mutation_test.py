@@ -80,11 +80,11 @@ sel = [k for k in muts if k in sys.argv[1:] or len(sys.argv) == 1]
 caught = 0
 for k in sel:
     f, a, b = muts[k]
-    src = open(f'rtl/{f}').read()
+    src = open(f'src/{f}').read()
     assert src.count(a) == 1, f'{k}: pattern not found exactly once'
     d = f'{B}/rtl'
     shutil.rmtree(d, ignore_errors=True)
-    shutil.copytree('rtl', d)
+    shutil.copytree('src', d)
     open(f'{d}/{f}', 'w').write(src.replace(a, b))
     hit = []
     if not build(d):

@@ -1,6 +1,6 @@
 # HERMES: ISA and architecture spec v0.3.1 (draft)
 
-Status: **draft v0.3.1**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `rtl/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
+Status: **draft v0.3.1**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `src/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
 
 ## 1. Chip overview
 

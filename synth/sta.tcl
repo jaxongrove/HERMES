@@ -4,9 +4,9 @@ set corner [expr {[info exists ::env(CORNER)] ? $::env(CORNER) : "slow"}]
 set netlist [expr {[info exists ::env(NETLIST)] ? $::env(NETLIST) : "build/synth/tt_um_hermes_t.v"}]
 set period [expr {[info exists ::env(PERIOD)] ? $::env(PERIOD) : 16.667}]
 set libs [dict create \
-  slow {sg13g2_stdcell_slow_1p08V_125C.lib RM_IHPSG13_1P_256x32_c2_bm_bist_slow_1p08V_125C.lib} \
-  typ  {sg13g2_stdcell_typ_1p20V_25C.lib  RM_IHPSG13_1P_256x32_c2_bm_bist_typ_1p20V_25C.lib} \
-  fast {sg13g2_stdcell_fast_1p32V_m40C.lib RM_IHPSG13_1P_256x32_c2_bm_bist_fast_1p32V_m55C.lib}]
+  slow {sg13cmos5l_stdcell_slow_1p08V_125C.lib RM_IHPSG13_1P_256x32_c2_bm_bist_slow_1p08V_125C.lib} \
+  typ  {sg13cmos5l_stdcell_typ_1p20V_25C.lib  RM_IHPSG13_1P_256x32_c2_bm_bist_typ_1p20V_25C.lib} \
+  fast {sg13cmos5l_stdcell_fast_1p32V_m40C.lib RM_IHPSG13_1P_256x32_c2_bm_bist_fast_1p32V_m55C.lib}]
 foreach l [dict get $libs $corner] { read_liberty build/pdk/$l }
 read_verilog $netlist
 link_design tt_um_hermes
@@ -27,7 +27,7 @@ set_clock_transition 0.15 [get_clocks clk]
 # a device with no common clock assumption. Budget a few ns either way.
 set_input_delay 4.0 -clock clk [delete_from_list [all_inputs] [get_ports clk]]
 set_output_delay 4.0 -clock clk [all_outputs]
-set_driving_cell -lib_cell sg13g2_buf_2 [delete_from_list [all_inputs] [get_ports clk]]
+set_driving_cell -lib_cell sg13cmos5l_buf_2 [delete_from_list [all_inputs] [get_ports clk]]
 set_load 0.02 [all_outputs]
 
 puts "=== corner $corner, period $period ns, netlist $netlist ==="

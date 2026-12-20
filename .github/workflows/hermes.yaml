@@ -1,0 +1,14 @@
+name: hermes
+# Golden model testbenches, RTL lockstep against the model, fuzzing and the pin-level test (make test).
+on: [push, workflow_dispatch]
+jobs:
+  make-test:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+      - name: Install tools
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y verilator iverilog build-essential python3
+      - name: make test
+        run: make -j4 test
