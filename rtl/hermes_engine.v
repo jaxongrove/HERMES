@@ -22,6 +22,7 @@ module hermes_engine (
     input  wire        txf_hpush,   // host push (already qualified by the core)
     input  wire [31:0] txf_hdata,
     input  wire        link_in_push,
+    input  wire        prev_links,  // previous engine's RX_DST = link: TXF data comes from it
     input  wire [31:0] link_in_data,
     output reg         link_out_push,
     output reg  [31:0] link_out_data,
@@ -159,7 +160,7 @@ module hermes_engine (
   reg  [31:0] rxf_pdata;
   wire [31:0] txf_head;
   hermes_fifo u_txf (.clk(clk), .rst_n(rst_n), .push(txf_hpush | link_in_push),
-                     .din(link_in_push ? link_in_data : txf_hdata), .pop(txf_pop),
+                     .din(prev_links ? link_in_data : txf_hdata), .pop(txf_pop),
                      .head(txf_head), .count(txf_n));
   hermes_fifo u_rxf (.clk(clk), .rst_n(rst_n), .push(rxf_push), .din(rxf_pdata),
                      .pop(rxf_hpop), .head(rxf_head), .count(rxf_n));
@@ -285,20 +286,13 @@ module hermes_engine (
   // ---------------- shared datapath units (one instance each) ----------------
   wire is_tx = (f_shift == SH_OUT) || (f_shift == SH_XFER);
   wire is_rx = (f_shift == SH_IN) || (f_shift == SH_XFER);
-  // justify unit: PULL / autopull (TX FIFO head), LDI (IMM, 8 bits), CRCL (CRC, crc_w bits)
-  reg  [31:0] j_d;
-  reg  [5:0]  j_w;
-  reg  [1:0]  j_plen;
-  reg  [2:0]  j_pval;
-  always @* begin
-    case (f_shift)
-      SH_LDI:  begin j_d = {24'd0, f_imm}; j_w = 6'd8; j_plen = 2'd0; j_pval = 3'd0; end
-      SH_CRCL: begin j_d = (crc ^ c_crcxor) & crcmask; j_w = crc_w; j_plen = 2'd0; j_pval = 3'd0; end
-      default: begin j_d = txf_head; j_w = sh_w; j_plen = sh_plen; j_pval = sh_pval; end
-    endcase
-  end
-  wire [31:0] j_out = justify(j_d, j_w, j_plen, j_pval, sh_lsb, sh_fill);
-  wire [5:0]  j_len = j_w + {4'd0, j_plen};
+  // justify units. Timing: the PULL/autopull unit depends only on registered state (TXF head
+  // and config), never on the instruction word, so the SRAM -> SR path does not go through the
+  // justify adder and barrel shifter. LDI folds to wiring (constant width); CRCL has its own.
+  wire [31:0] ja_out = justify(txf_head, sh_w, sh_plen, sh_pval, sh_lsb, sh_fill);
+  wire [5:0]  ja_len = sh_w + {4'd0, sh_plen};
+  wire [31:0] jl_out = justify({24'd0, f_imm}, 6'd8, 2'd0, 3'd0, sh_lsb, sh_fill);
+  wire [31:0] jc_out = justify((crc ^ c_crcxor) & crcmask, crc_w, 2'd0, 3'd0, sh_lsb, sh_fill);
 
   always @* begin
     pc_n = pc; stk0_n = stk0; stk1_n = stk1; sp_n = sp; sr_n = sr; c0_n = c0; c1_n = c1;
@@ -327,7 +321,7 @@ module hermes_engine (
                 (need_apull && txf_n == 3'd0);
         if (!stall) begin
           // autopull refill (persists through a replay)
-          if (need_apull) begin sr_n = j_out; orem_n = j_len; txf_pop = 1'b1; end
+          if (need_apull) begin sr_n = ja_out; orem_n = ja_len; txf_pop = 1'b1; end
           // line coder: TX first, then RX readback (same order as the model's xfer)
           b = outbit(sr_n);
           if (is_tx) begin emitted = 1'b1; coder_tx(b, stuffed); end
@@ -345,8 +339,9 @@ module hermes_engine (
               if (is_rx) in_done;
             end
             case (f_shift)
-              SH_PULL: begin sr_n = j_out; orem_n = j_len; txf_pop = 1'b1; end
-              SH_LDI, SH_CRCL: begin sr_n = j_out; orem_n = j_len; end
+              SH_PULL: begin sr_n = ja_out; orem_n = ja_len; txf_pop = 1'b1; end
+              SH_LDI:  begin sr_n = jl_out; orem_n = 6'd8; end
+              SH_CRCL: begin sr_n = jc_out; orem_n = crc_w; end
               SH_PUSH: begin push_req = 1'b1; isc_n = 8'd0; end
               default: ;
             endcase
@@ -392,8 +387,24 @@ module hermes_engine (
     if (run_start) pc_n = c_pccfg[7:0];
   end
 
-  // one extract unit: autopush (SR after the shift) or PUSH (SR unchanged)
-  wire [31:0] push_data = extract(sr_n);
+  // Push data. Timing: computed as if the instruction issues (no stall, no replay), so it does
+  // not wait for the condition / stall / replay logic. It only matters when push_req is set,
+  // which implies the instruction issued, and then it equals extract(sr_n) above.
+  wire        pd_apull = sh_apull && (f_shift == SH_XFER) && orem == 6'd0;
+  wire [31:0] pd_sra   = pd_apull ? ja_out : sr;
+  wire        pd_b     = outbit(pd_sra);
+  wire        pd_lvl   = (f_shift == SH_XFER && cd_mode == 2'd1 && pd_b == cd_t) ? ~nrzi_level : nrzi_level;
+  wire        pd_sx    = vp[0] ^ cd_inv;
+  wire        pd_rb    = (cd_mode == 2'd1) ? ((pd_sx != pd_lvl) ? cd_t : ~cd_t) : pd_sx;
+  reg  [31:0] pd_src;
+  always @* begin
+    if (f_shift == SH_PUSH) pd_src = sr;
+    else if (f_shift == SH_IN && sh_split) begin
+      pd_src = sr;
+      if (sh_lsb) pd_src[31] = pd_rb; else pd_src[0] = pd_rb;
+    end else pd_src = shifted(pd_sra, pd_rb);
+  end
+  wire [31:0] push_data = extract(pd_src);
   always @* begin
     rxf_push = push_req & ~c_rxlink;
     link_out_push = push_req & c_rxlink;

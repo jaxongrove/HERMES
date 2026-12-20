@@ -6,7 +6,7 @@
 
 HERMES has no UART block, SPI block or I2C block. It has **four small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`rtl/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13G2 netlist. All pass. Mutation testing: 22/22 model bugs and 31/31 RTL bugs caught. First synthesis: ~630k µm² including the 4 SRAM macros. See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`rtl/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13G2 netlist. All pass. Mutation testing: 22/22 model bugs and 35/35 RTL bugs caught. First synthesis: ~650k µm² including the 4 SRAM macros, and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
 
 ---
 
@@ -77,7 +77,7 @@ Every ✅ below passes on the golden model **and** on the RTL in lockstep (same 
 | `model/` | C cycle-accurate golden model (`hermes_model.c`) |
 | [`rtl/`](rtl/) | Verilog RTL: `tt_um_hermes.v` (Tiny Tapeout top), `hermes_core.v` (registers, crossbar, link ring), `hermes_engine.v`, `hermes_hostlink.v`, `hermes_fifo.v`, `hermes_sram.v` (IHP `RM_IHPSG13_1P_256x32` macro or behavioural model) |
 | `test/rtl/` | RTL verification: `lockstep.cpp` (model vs RTL every clock), `fuzz.c` (random programs), `tb_tt.v` (pin-level, Icarus and gate-level) |
-| `synth/` | Yosys script for IHP SG13G2, PDK fetch script, gate-level helpers |
+| `synth/` | Yosys scripts (area and timing-driven) for IHP SG13G2, OpenSTA scripts, PDK fetch, gate-level helpers |
 | `tools/asm/hasm.py` | Assembler: `.hasm` source to `.img` load image |
 | `programs/` | Example microprograms |
 | `test/model/` | Golden-model testbenches (unit, chip, protocol, system). See [`docs/verification.md`](docs/verification.md) |
@@ -93,6 +93,7 @@ make test-model    # golden model only (gcc + python3)
 make test-rtl      # RTL only
 make synth         # Yosys -> IHP SG13G2 cells (downloads the needed PDK views), area in build/synth/stat.txt
 make gl-test       # pin-level test on the gate-level netlist
+make sta           # static timing at 60 MHz, 3 corners (needs OpenSTA: synth/build_opensta.sh)
 python3 tools/mutation_test.py      # checks the model testbenches catch 22 injected bugs
 python3 tools/rtl_mutation_test.py  # checks the RTL suite catches injected RTL bugs
 ```

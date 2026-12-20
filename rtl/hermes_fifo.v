@@ -1,5 +1,8 @@
 // hermes_fifo.v - 4 x 32 FIFO, one push and one pop per clock (both may happen together).
 // head reads 0 when empty. Pushing when full is dropped; popping when empty is ignored.
+// Timing: the free slot mem[wr] is written with din on every clock while not full, so the
+// late push strobe (it comes from the engine's stall/replay logic) only steers the 3-bit
+// count, not 128 storage enables. The free slot is invisible until a push makes it valid.
 `default_nettype none
 module hermes_fifo (
     input  wire        clk,
@@ -27,5 +30,5 @@ module hermes_fifo (
       n <= n + {2'd0, do_push} - {2'd0, do_pop};
     end
   end
-  always @(posedge clk) if (do_push) mem[wr] <= din;
+  always @(posedge clk) if (n != 3'd4) mem[wr] <= din;
 endmodule

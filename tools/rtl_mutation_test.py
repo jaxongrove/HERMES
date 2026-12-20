@@ -11,6 +11,7 @@ muts = {  # name: (file, original, mutated)
  'fifo_order':   ('hermes_fifo.v', "wire [1:0] wr = rd + n[1:0];", "wire [1:0] wr = rd + n[1:0] + 2'd1;"),
  # (Dropping the FIFO's own full check is an equivalent mutant: every writer already checks the
  #  level first, host via STATUS logic, engines via the stall / OVF rules.)
+ 'fifo_wr_full': ('hermes_fifo.v', "always @(posedge clk) if (n != 3'd4) mem[wr] <= din;", "always @(posedge clk) mem[wr] <= din;"),
  'fifo_empty':   ('hermes_fifo.v', "assign head  = (n == 3'd0) ? 32'd0 : mem[rd];", "assign head  = mem[rd];"),
  'justify_pre':  ('hermes_engine.v', "pre     = {29'd0, pval & ~(3'b111 << plen)};", "pre     = {29'd0, pval};"),
  'justify_msb':  ('hermes_engine.v', "if (len <= 6'd32) begin", "if (len < 6'd32) begin"),
@@ -24,6 +25,9 @@ muts = {  # name: (file, original, mutated)
  'replay_dly':   ('hermes_engine.v', "dly_n = f_dly;   // issue", "if (!replay) dly_n = f_dly;   // issue"),
  'apush_ovf':    ('hermes_engine.v', "if (rx_full) ovf_n = 1'b1;", "if (rx_full) ovf_n = 1'b0;"),
  'split':        ('hermes_engine.v', "if (sh_lsb) sr_n[31] = rb; else sr_n[0] = rb;", "if (sh_lsb) sr_n[31] = rb; else sr_n = {sr_n[30:0], rb};"),
+ 'pd_split':     ('hermes_engine.v', "if (sh_lsb) pd_src[31] = pd_rb; else pd_src[0] = pd_rb;", "pd_src = shifted(sr, pd_rb);"),
+ 'pd_nrzi':      ('hermes_engine.v', "(f_shift == SH_XFER && cd_mode == 2'd1 && pd_b == cd_t) ? ~nrzi_level : nrzi_level;", "nrzi_level;"),
+ 'pd_apull':     ('hermes_engine.v', "wire [31:0] pd_sra   = pd_apull ? ja_out : sr;", "wire [31:0] pd_sra   = sr;"),
  'apull_orem':   ('hermes_engine.v', "if (is_tx && orem_n != 6'd0) orem_n = orem_n - 6'd1;", "if (is_tx && orem_n > 6'd1) orem_n = orem_n - 6'd1;"),
  'call_ring':    ('hermes_engine.v', "if (sp) stk1_n = seq; else stk0_n = seq;", "stk0_n = seq;"),
  'div_frac':     ('hermes_engine.v', "wire [24:0] acc_inc = acc + 25'd256;", "wire [24:0] acc_inc = acc + 25'd257;"),

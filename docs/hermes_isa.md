@@ -235,9 +235,9 @@ Microcode is **write-only**, and written only while that engine is stopped (writ
 
 ## 8. Microarchitecture notes (for RTL)
 
-- **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. This path must be checked in the first synthesis run.
+- **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. Checked pre-layout in all corners: see [`timing.md`](timing.md).
 - When the engine is stalled or there is no tick, the SRAM re-reads the current PC.
-- **Measured (Yosys, IHP SG13G2 typical lib, v0.3.1 RTL):** about 920 flip-flops and 6K cells per engine (about 100k µm² including its two FIFOs); the whole chip is about 24.7K cells and 432k µm² of standard cells plus 4 × 49.5k µm² SRAM macros, so about 630k µm² before routing. That is about 20 tile-equivalents of the 24 budgeted. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
+- **Measured (Yosys, IHP SG13G2 typical lib, v0.3.1 RTL):** about 920 flip-flops and 6K cells per engine (about 100k µm² including its two FIFOs); the whole chip is about 27.5K cells and 450k µm² of standard cells (after the timing fixes) plus 4 × 49.5k µm² SRAM macros, so about 650k µm² before routing. That is about 21 tile-equivalents of the 24 budgeted. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
 
 ## 9. Example programs
 

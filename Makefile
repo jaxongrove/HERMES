@@ -102,7 +102,24 @@ $(SB)/tb_gl: test/rtl/tb_tt.v $(SB)/tt_um_hermes_gl.v synth/gl_cells.py
 	$(IVERILOG) -g2005 -DGL -DFUNCTIONAL -o $@ test/rtl/tb_tt.v $(SB)/tt_um_hermes_gl.v $(PDK)/sg13g2_udp.v \
 	  $(SB)/sg13g2_stdcell_sim.v $(PDK)/RM_IHPSG13_1P_256x32_c2_bm_bist.v $(PDK)/RM_IHPSG13_1P_core_behavioral_bm_bist.v 2>/dev/null
 
+# make sta: timing-driven synthesis (slow lib, 60 MHz target) + OpenSTA in 3 corners and 3 wire-load
+# assumptions; summary in build/synth/sta_summary.txt. Needs OpenSTA: STA=path, or synth/build_opensta.sh.
+STA ?= $(firstword $(wildcard build/tools/OpenSTA/build/sta) $(shell which sta 2>/dev/null) sta)
+$(SB)/tt_um_hermes_t.v: synth/synth_timing.ys synth/abc_timing.script $(RTL_ALL) $(PDK)/.fetched
+	@mkdir -p $(SB)
+	yosys -q -l $(SB)/yosys_t.log synth/synth_timing.ys
+
+sta: $(SB)/tt_um_hermes_t.v synth/sta.tcl synth/sta_report.tcl synth/sta_buffer.tcl
+	@echo "source synth/sta.tcl; source synth/sta_report.tcl" > $(SB)/sta_run.tcl
+	@: > $(SB)/sta_summary.txt
+	@for c in slow typ fast; do for wl in none 10k 30k; do \
+	  if [ $$wl = none ]; then W=; else W="WIRELOAD=$$wl"; fi; \
+	  env QUIET=1 CORNER=$$c $$W $(STA) -no_init -exit $(SB)/sta_run.tcl 2>&1 | grep RESULT | \
+	    sed "s/^RESULT/$$c wireload=$$wl/" >> $(SB)/sta_summary.txt; done; done
+	@cat $(SB)/sta_summary.txt
+	@! grep -E "setup_reg2reg +-|setup_to_sram +-" $(SB)/sta_summary.txt | grep -q "wireload=none"
+
 gl-test: $(IMGS) $(SB)/tb_gl
 	vvp -n $(SB)/tb_gl | tee $(SB)/tb_gl.log; grep -q "TB_TT PASS" $(SB)/tb_gl.log
 
-.PHONY: all test test-model test-rtl rtl-lint synth gl-test clean
+.PHONY: all test test-model test-rtl rtl-lint synth gl-test sta clean

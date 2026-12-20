@@ -93,7 +93,7 @@ module hermes_core (
           .uc_we(bus_we && a_uc && bus_addr[9:8] == g), .uc_addr(bus_addr[7:0]), .uc_wdata(bus_wdata),
           .txf_hpush(bus_we && a_fifo && sel && !e_rxlink[PREV] && e_txf_n[g] != 3'd4),
           .txf_hdata(bus_wdata),
-          .link_in_push(e_lpush[PREV]), .link_in_data(e_ldata[PREV]),
+          .link_in_push(e_lpush[PREV]), .prev_links(e_rxlink[PREV]), .link_in_data(e_ldata[PREV]),
           .link_out_push(e_lpush[g]), .link_out_data(e_ldata[g]),
           .next_txf_full(e_txf_n[NEXT] == 3'd4),
           .rxf_hpop(bus_rpop && a_fifo && sel), .rxf_head(e_rxf_head[g]), .rxf_n(e_rxf_n[g]),
