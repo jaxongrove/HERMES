@@ -40,14 +40,14 @@
         "u_core.eng[1].u_e.u_uc.u_mem": {
           "location": [
             452.96,
-            588.08
+            587.9
           ],
           "orientation": "N"
         },
         "u_core.eng[2].u_e.u_uc.u_mem": {
           "location": [
             947.52,
-            588.08
+            587.9
           ],
           "orientation": "N"
         },
@@ -106,6 +106,8 @@
   "RIGHT_MARGIN_MULT": 6,
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
+  "//": "Experiment: less global-routing capacity derating (default 0.3).",
+  "GRT_ADJUSTMENT": 0.1,
   "IO_PIN_H_LENGTH": 2,
   "IO_PIN_V_LENGTH": 2,
   "//": "PDN stripes matched to the SRAM's Metal4 power columns (44.96 = 4 x 11.24 um column pitch).",
