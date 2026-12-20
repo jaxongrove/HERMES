@@ -121,8 +121,13 @@ static void test_hostlink(void) {
   int ok = 1;
   for (int i = 0; i < 16; i++) ok &= C.e[1].uc[8 + i] == w[i];
   CHECK(ok, "burst microcode write with auto-increment");
-  hl_read(&C, PE_A_UC(1) + 8, r, 16);
-  CHECK(!memcmp(r, w, sizeof w), "burst read with auto-increment");
+  CHECK(hl_read1(&C, PE_A_UC(1) + 8) == 0, "microcode is write-only (reads 0)");
+  uint32_t pc_w[15], pc_r[15];
+  for (int i = 0; i < 15; i++) pc_w[i] = (0x5Au * (uint32_t)i + 3) & 0x1ff; /* 9 implemented bits */
+  hl_write(&C, PE_A_PINCFG, pc_w, 15);
+  hl_read(&C, PE_A_PINCFG, pc_r, 15);
+  CHECK(!memcmp(pc_r, pc_w, sizeof pc_w), "burst read with auto-increment (pin config)");
+  (void)r;
   /* FIFO port: burst write does not increment (4 words into TXF) */
   uint32_t f[4] = {11, 22, 33, 44};
   hl_write(&C, PE_A_ENG(0) + CFG_FIFO, f, 4);

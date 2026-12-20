@@ -37,12 +37,15 @@ typedef struct {
 /* Host link: SPI target (mode 0) on ui_in[7]=SCK, ui_in[6]=CSn, ui_in[5]=MOSI, uo_out[7]=MISO */
 typedef struct {
   uint8_t prev_sck, prev_cs;
-  uint32_t nbits;  /* rising edges since CSn fell */
+  uint32_t nbits;  /* rising edges since CSn fell, kept in [0,95] (wraps 96 -> 64) */
   uint32_t shin;   /* MOSI shift register */
   uint8_t cmd;
   uint16_t addr;
   uint32_t shout;  /* MISO word being sent */
   uint8_t miso;
+  int pend;           /* bus op decided this clock: 1 write, 2 FIFO pop */
+  uint16_t pend_addr;
+  uint32_t pend_data;
 } pe_hostlink_t;
 
 typedef struct {
@@ -58,9 +61,13 @@ typedef struct {
   /* start-of-clock snapshot of cross-engine state (so engine order doesn't matter) */
   uint8_t snap_flag[PE_NUM_ENGINES];
   int snap_txf_n[PE_NUM_ENGINES];
+  int snap_rxf_n[PE_NUM_ENGINES];
+  uint32_t snap_rxf_head[PE_NUM_ENGINES];
+  int in_clock;
   uint64_t cycle;
 } pe_chip_t;
 
+extern const uint32_t pe_cfg_mask[CFG_NREGS];
 void pe_reset(pe_chip_t *c);
 void pe_write(pe_chip_t *c, uint16_t addr, uint32_t data);
 uint32_t pe_read(pe_chip_t *c, uint16_t addr);

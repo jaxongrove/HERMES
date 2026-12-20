@@ -598,7 +598,8 @@ static void test_aux_run(void) {
   CHECK(C.e[0].uc[4] == I_JMP(4), "uc write ignored while running");
   tb_start(&C, 0, 0);
   pe_write(&C, PE_A_UC(0) + 4, 0x12345678);
-  CHECK(pe_read(&C, PE_A_UC(0) + 4) == 0x12345678, "uc write when stopped");
+  CHECK(C.e[0].uc[4] == 0x12345678, "uc write when stopped");
+  CHECK(pe_read(&C, PE_A_UC(0) + 4) == 0, "uc is write-only from the host");
   /* RUN 0->1 loads ENTRY and resets delay/coder state */
   tb_cfg(&C, 0, CFG_PCCFG, 3);
   C.e[0].dly = 2;

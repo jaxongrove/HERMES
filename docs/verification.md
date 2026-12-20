@@ -1,10 +1,10 @@
 # HERMES verification plan and status
 
-The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_isa.md`](hermes_isa.md). Every protocol is proven on the model first. The RTL will later run in lockstep against it (Verilator) and under cocotb.
+The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_isa.md`](hermes_isa.md). Every protocol is proven on the model first. The RTL (`rtl/`) then runs in lockstep against the model, cycle by cycle.
 
-`make test` builds and runs every testbench below. It exits non-zero on any failure.
+`make test` builds and runs every testbench below (model, then RTL). It exits non-zero on any failure. `make test-model` and `make test-rtl` run the halves; `make synth` and `make gl-test` run synthesis and the gate-level test.
 
-## Testbench map
+## Model testbench map
 
 | Level | File | What it checks | How |
 |---|---|---|---|
@@ -20,8 +20,21 @@ The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_i
 
 `python3 tools/mutation_test.py` injects 22 known bugs into the model (FIFO ordering, justify, CRC, NRZI, stuffing, Manchester, LUT selects, edges, `wait !`, replay delay, OVF, split, open-drain, gate, host-link pop/auto-increment, cross-engine snapshot, call stack, divider, INIT pins, synchroniser latency, match mask) and checks that at least one testbench fails for each. **Current score: 22/22 caught.**
 
+## RTL verification
+
+| Level | File | What it checks | How |
+|---|---|---|---|
+| Lint | `make rtl-lint` | `verilator -Wall` on the whole Tiny Tapeout top: no warnings | Verilator 5.020 |
+| Lockstep | `test/rtl/lockstep.cpp` | **Every model testbench above re-runs against the RTL** (`build/rtl/ls_*`). Each `pe_reset`/`pe_write`/`pe_read`/`pe_clock` drives both the model and the Verilated `hermes_core`. After every clock and bus op it compares the pins (`uo_out`, `uio_out`, `uio_oe`), every bus read value, and the full architectural state: all 18 config registers per engine, PC, call stack, SR, counters, pins, FLAG, CRC, coder state, DLY, OREM, input count, OVF, IRQ, divider accumulator, both FIFOs (level and contents), the instruction register (`uc[pc]`), synchronisers, host-link state and global registers. Tests that poke model state directly (unit tests, the 512×32 crossbar sweep) have the poke mirrored into the RTL registers; a poke the harness cannot mirror aborts the run. | Verilator, `--public-flat-rw` |
+| Fuzz | `test/rtl/fuzz.c` | Random chip setups (random microcode biased to live code, random config, crossbar, IRQ pin, DIV with fractions) with random pin stimulus and random bus traffic during execution: FIFO writes and reads, config/CTRL/IRQCLR/PINCFG writes while running, microcode writes; ui_in[7:5] carry random host-link traffic so random SPI frames hit the bus through the real host link. `make test` runs 400 seeds × 5000 clocks (2M clocks); a 2000 × 5000 run (10M clocks, 13.7M engine ticks, 130k stuff-bit replays) also shows 0 mismatches. | Lockstep harness |
+| Pin level | `test/rtl/tb_tt.v` | `tt_um_hermes` driven only through its pins, with no model: an SPI host boots the chip from `build/*.img`, reads ID, writes/reads PINCFG and CTRL, streams bytes into E0's TX FIFO (burst write), decodes UART TX on `uo_out[0]` with its own decoder, reads the looped-back bytes from E1's RX FIFO (burst read), and checks the IRQ pin and IRQCLR. Also passes with the real IHP SRAM behavioural model (`-DIHP_SRAM`). | Icarus Verilog 12 |
+| Gate level | `make gl-test` | The same `tb_tt.v` on the Yosys netlist mapped to IHP SG13G2 cells, simulated with the PDK's cell and SRAM models, with the SRAMs powered up to random contents | Yosys 0.33 + Icarus |
+
+### RTL testbench quality: mutation testing
+
+`python3 tools/rtl_mutation_test.py` injects 31 known bugs into the Verilog (FIFO order and empty-read value, justify prefix and MSB overflow, CRC, NRZI, CAN stuffing, Manchester, LUT select, edges, `wait !`, replay delay, OVF, split, autopull bit count, call stack, divider, INIT pins, match mask, MOVM, wrap, open-drain, gate, IRQ pin, link write block, neighbour flags, STATUS, synchroniser latency, host-link auto-increment, pop timing and counter wrap) and checks that the RTL suite catches each. **Current score: 31/31 caught.** Four (justify prefix, MOVM, link write block, empty FIFO read) are caught only by the fuzzer and one (host-link counter wrap) only by the chip test, which is why both layers run. Removing the FIFO's own full check was tried too and survives, as expected: it is an equivalent mutant, because every writer (host, link, autopush) checks the level first.
+
 ## Next
 
-- Verilator lockstep harness: RTL against `hermes_model.c`, comparing architectural state every cycle
-- cocotb tests in the Tiny Tapeout template (pin level, reusing these device models' behaviour)
-- Gate-level simulation of the cocotb suite
+- Hardening in the Tiny Tapeout IHP flow (timing at 60 MHz, SRAM macro placement, routability at ~63% utilisation)
+- cocotb version of the pin-level test inside the TT template, so TT's own GL action runs it

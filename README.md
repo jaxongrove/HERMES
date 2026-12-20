@@ -6,7 +6,7 @@
 
 HERMES has no UART block, SPI block or I2C block. It has **four small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** ISA v0.3. The C golden model is feature-complete, including the bit-level SPI host link. It is covered by unit, chip-level, protocol and system testbenches (all passing; 22/22 injected bugs caught). RTL is next. See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`rtl/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13G2 netlist. All pass. Mutation testing: 22/22 model bugs and 31/31 RTL bugs caught. First synthesis: ~630k µm² including the 4 SRAM macros. See the [roadmap](#roadmap).
 
 ---
 
@@ -51,6 +51,8 @@ The full spec is in [`docs/hermes_isa.md`](docs/hermes_isa.md).
 
 ## Protocol status
 
+Every ✅ below passes on the golden model **and** on the RTL in lockstep (same testbench, state compared every clock).
+
 | Protocol | Status |
 |---|---|
 | UART 8N1 TX/RX (any baud via fractional divider) | ✅ passes on golden model |
@@ -73,19 +75,26 @@ The full spec is in [`docs/hermes_isa.md`](docs/hermes_isa.md).
 | [`docs/plan/`](docs/plan/) | Competition constraints, architecture trade study, schedule |
 | [`WIP.md`](WIP.md) | Deferred work items, reviewed at every milestone |
 | `model/` | C cycle-accurate golden model (`hermes_model.c`) |
+| [`rtl/`](rtl/) | Verilog RTL: `tt_um_hermes.v` (Tiny Tapeout top), `hermes_core.v` (registers, crossbar, link ring), `hermes_engine.v`, `hermes_hostlink.v`, `hermes_fifo.v`, `hermes_sram.v` (IHP `RM_IHPSG13_1P_256x32` macro or behavioural model) |
+| `test/rtl/` | RTL verification: `lockstep.cpp` (model vs RTL every clock), `fuzz.c` (random programs), `tb_tt.v` (pin-level, Icarus and gate-level) |
+| `synth/` | Yosys script for IHP SG13G2, PDK fetch script, gate-level helpers |
 | `tools/asm/hasm.py` | Assembler: `.hasm` source to `.img` load image |
 | `programs/` | Example microprograms |
 | `test/model/` | Golden-model testbenches (unit, chip, protocol, system). See [`docs/verification.md`](docs/verification.md) |
-| `tools/mutation_test.py` | Injects bugs into the model to check that the testbenches catch them |
-| `src/`, `test/` (cocotb) | Tiny Tapeout RTL and tests *(coming)* |
+| `tools/mutation_test.py`, `tools/rtl_mutation_test.py` | Inject bugs into the model / the RTL to check that the testbenches catch them |
 
 ## Quick start
 
-You need `gcc`, `make` and `python3`.
+You need `gcc`, `g++`, `make`, `python3`, and for the RTL Verilator (5.x), Icarus Verilog (12) and Yosys (0.33+). On Ubuntu: `apt install verilator iverilog yosys`.
 
 ```sh
-make test                       # assembles programs/*.hasm, builds the model, runs every testbench
-python3 tools/mutation_test.py  # optional: checks the testbenches catch 22 injected model bugs
+make test          # model testbenches, then RTL: lint, lockstep re-run of every testbench, fuzz, pin-level test
+make test-model    # golden model only (gcc + python3)
+make test-rtl      # RTL only
+make synth         # Yosys -> IHP SG13G2 cells (downloads the needed PDK views), area in build/synth/stat.txt
+make gl-test       # pin-level test on the gate-level netlist
+python3 tools/mutation_test.py      # checks the model testbenches catch 22 injected bugs
+python3 tools/rtl_mutation_test.py  # checks the RTL suite catches injected RTL bugs
 ```
 
 Assemble a single program and see a listing:
@@ -118,8 +127,9 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 |---|---|
 | Dec 20–21 | ✅ Architecture choice, ISA v0.1 → v0.2, golden model, assembler |
 | Dec 20 | ✅ Golden model complete (host link, split duplex, init pins), unit/chip/protocol/system testbenches, I2C + SPI target |
-| Dec 22–28 | Skeleton RTL hardened once with the SRAM macros. Verilator lockstep harness |
-| Dec 29–Jan 4 | Full engine RTL, host link, crossbar. Verilator lockstep against the C model and cocotb tests |
+| Dec 20 | ✅ Full RTL (engines, host link, crossbar, TT top), Verilator lockstep vs the model, fuzzing, pin-level and gate-level tests, first Yosys area |
+| Dec 22–28 | First TT hardening run with the SRAM macros: timing at 60 MHz and routability ([WIP W18/W19](WIP.md)). cocotb port of the pin-level test |
+| Dec 29–Jan 4 | Area/timing fixes from hardening. More protocols (SPI modes 1–3, 1-Wire, WS2812) |
 | Jan 5–11 | Stretch protocols, random and formal tests, timing closure at ≥60 MHz |
 | Jan 12–18 | RTL freeze (Jan 13), gate-level sim, precheck, write-up |
 
@@ -128,8 +138,8 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 1. **The golden model is the spec.** The C model implements `docs/hermes_isa.md` cycle for cycle, and every program is proven on it first.
 2. **Layered testbenches.** Unit tests per engine block, chip-level tests for the connections (crossbar, synchronisers, host link, link FIFOs), protocol tests against independent device models (EEPROM, SPI, UART, USB-LS and Manchester decoders, an I2C bus monitor), and system tests (boot over the host link only, protocol bridge, all four engines at once). Details are in [`docs/verification.md`](docs/verification.md).
 3. **Independent checkers.** Protocol tests check the pins with reference decoders written separately from the model, so a model bug can't hide itself. Mutation testing confirms the testbenches catch injected bugs.
-4. **Lockstep co-simulation** (planned): Verilator RTL against the C model, comparing state every cycle.
-5. **cocotb** pin-level tests in the Tiny Tapeout harness, plus gate-level simulation.
+4. **Lockstep co-simulation.** The Verilated RTL runs beside the C model; every testbench above drives both, and the pins plus all architectural state are compared after every clock and bus access. Random-program fuzzing uses the same harness.
+5. **Pin-level and gate-level.** A model-free Verilog testbench boots `tt_um_hermes` over its SPI pins and checks UART traffic and IRQs with its own decoder, on the RTL and on the Yosys netlist mapped to IHP cells. A cocotb port for the TT template is next.
 
 ## AI usage
 

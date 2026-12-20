@@ -1,6 +1,6 @@
-# HERMES: ISA and architecture spec v0.3 (draft)
+# HERMES: ISA and architecture spec v0.3.1 (draft)
 
-Status: **draft v0.3**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document. If the two disagree, that is a bug in one of them. Deferred items live in [`WIP.md`](../WIP.md).
+Status: **draft v0.3.1**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `rtl/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
 
 ## 1. Chip overview
 
@@ -49,16 +49,18 @@ Status: **draft v0.3**. Everything here can change until the ISA freeze. The C g
 | `CRCINIT` | 0x04 | Initial value |
 | `CRCXOR` | 0x05 | XOR applied when the CRC is loaded into SR (`CRCL`) |
 | `CRCRES` | 0x06 | Residue for the `CRCOK` condition (compared to raw state) |
-| `CRCCFG` | 0x07 | `[5:0]` WIDTH-1, `[6]` REFL (right-shifting LFSR) |
+| `CRCCFG` | 0x07 | `[4:0]` WIDTH-1 (width 1..32), `[6]` REFL (right-shifting LFSR). Bit 5 is reserved. |
 | `MATCH` | 0x08 | Match value |
 | `MMASK` | 0x09 | Match mask (1 = compare this bit) |
 | `R0`, `R1` | 0x0A, 0x0B | 16-bit counter reload values |
 | `LUT0`, `LUT1` | 0x0C, 0x0D | `[15:0]` truth table, `[20:16]` sel0, `[25:21]` sel1, `[30:26]` sel2. sel3 is in `LUTX`. |
 | `LUTX` | 0x0E | `[4:0]` LUT0 sel3, `[9:5]` LUT1 sel3 |
 | `PCCFG` | 0x0F | `[7:0]` ENTRY, `[15:8]` WRAP_BOTTOM, `[23:16]` WRAP_TOP, `[24]` WRAP_EN, `[25]` INIT_S0, `[26]` INIT_S1, `[27]` INIT_DOUT. The INIT bits load S0/S1/DOUT when PCCFG is written while the engine is stopped and again at RUN, so pins can be enabled without glitching a bus. Assembler: `.init s0=1 s1=1 dout=1`. |
-| `FIFOCFG` | 0x10 | `[1]` RX_DST (0 host, 1 link: `push` and autopush go to the next engine's TXF). Bit 0 is reserved. The host can always write any TXF. |
+| `FIFOCFG` | 0x10 | `[1]` RX_DST (0 host, 1 link: `push` and autopush go to the next engine's TXF). Bit 0 is reserved. While engine *e* links into engine *e*+1's TXF, host writes to that TXF are ignored (one writer per FIFO). |
 | `VPSEL` | 0x11 | 8 x 4-bit physical input select. VP*k* = `[4k+3:4k]`, where 0..7 = `ui_in[0..7]` and 8..15 = `uio[0..7]`. |
-| `FIFO` | 0x3F | Data port. A write pushes TXF. A read pops RXF. |
+| `FIFO` | 0x3F | Data port. A write pushes TXF (ignored if TXF is full, or linked as above). A read pops RXF (a read of an empty RXF returns 0). |
+
+Implemented widths: every register keeps only the bits listed above, and unimplemented bits read as 0 (`DIV` 24, `SHIFT` 15, `CODER` 11, `CRCCFG` bits 0–4 and 6, `R0`/`R1` 16, `LUT0`/`LUT1` 31, `LUTX` 10, `PCCFG` 28, `FIFOCFG` bit 1; the other registers are 32 bits). Offsets 0x12–0x3E read as 0 and ignore writes. The model's table is `pe_cfg_mask[]`.
 
 LUT truth-table index = `{in3,in2,in1,in0}`. A LUT input selector uses the condition numbering in section 4. Selecting `LUT0` or `LUT1` as a LUT input reads 0.
 
@@ -170,8 +172,10 @@ All conditions are evaluated on **state at the start of the tick**. For example,
 5. **Autopull:** if AUTOPULL is set and SR has no bits left (`OREM == 0`), an `out`/`xfer` first loads `SR ← justify(TXF.pop)` and then shifts in the same tick, so streaming has no gaps. `OREM` is set to W+PLEN by `pull` and autopull, 8 by `ldi`, the CRC width by `crcl`, and 0 when RUN starts.
 6. **Replay** if the coder must insert (TX) or drop (RX) a stuff bit on this `out`/`in`/`xfer`. The coder emits or drops that bit. SR, counters, CRC, AUX and FLOW have no effect, and PC is unchanged, so the same instruction runs again. **DLY still applies**, so the stuff bit lasts as long as a data bit in a one-instruction-per-bit loop.
 7. **Autopush:** if AUTOPUSH is set, after every accepted `in`/`xfer` bit the input count increments. When it reaches W, `extract(SR)` is pushed without stalling. If RXF is full the word is dropped and the sticky `OVF` status bit is set.
-6. Otherwise apply SHIFT, CTR and AUX, compute the next PC, and set `DLY ← DLY field`.
-8. Update `VPPREV ← VP`.
+8. Otherwise apply SHIFT, CTR and AUX, compute the next PC, and set `DLY ← DLY field`.
+9. Update `VPPREV ← VP`.
+
+All conditions, stall checks and cross-engine inputs (neighbour FLAGs, the next engine's TXF level for linked pushes, the TXF level for `TXE`) use start-of-clock state, so the four engines and the host link act as one synchronous clock edge and their order does not matter.
 
 **Line coder, TX** (on each non-replayed output bit *b*):
 
@@ -212,7 +216,7 @@ Pins: `ui_in[7]` SCK, `ui_in[6]` CSn, `ui_in[5]` MOSI, `uo_out[7]` MISO. The SCK
 Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, then `CSn↑`. The address auto-increments after each word, except for FIFO ports.
 
 - `cmd 0x02` writes. Each word takes effect when its 32nd bit is received, and an incomplete word is discarded when CSn rises.
-- `cmd 0x03` reads, with 8 dummy clocks after the address. A word is *peeked* when its first bit goes onto MISO (on the SCK falling edge), and a FIFO pop is *committed* only when the host samples that first bit. Ending a read early (raising CSn) therefore never loses FIFO data.
+- `cmd 0x03` reads, with 8 dummy clocks after the address. Reads have no side effects except on FIFO ports. A word is *peeked* when its first bit goes onto MISO (on the SCK falling edge), and a FIFO pop is *committed* only when the host samples that first bit. Ending a read early (raising CSn) therefore never loses FIFO data.
 
 | Address | Contents |
 |---|---|
@@ -220,18 +224,20 @@ Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, th
 | 0x0001 | CTRL: `[3:0]` RUN, `[7:4]` GO. Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
 | 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky) |
 | 0x0003 | IRQ clear: write 1s. `[3:0]` IRQ, `[19:16]` OVF |
-| 0x0004 | IRQPIN: `[0]` enable, `[4:1]` physical output pin index (0–14) that carries OR(IRQ) |
+| 0x0004 | IRQPIN (R/W): `[0]` enable, `[4:1]` physical output pin index (0–14) that carries OR(IRQ). On a `uio` pin it forces OE=1. Index 15 selects no pin. |
 | 0x0010–0x001E | Pin output config |
 | 0x0100 * (e+1) + r | Engine *e* config register *r* (section 2) |
 | 0x1000 + 0x100*e + pc | Engine *e* microcode word |
 
-Microcode is written only while that engine is stopped, because its SRAM is single-port.
+Microcode is **write-only**, and written only while that engine is stopped (writes while running are ignored), because its single-port SRAM is busy fetching. Microcode reads return 0. The SRAM powers up with random contents, so the host must load every word a program can reach. Unused addresses read as 0.
+
+**Bit-level rules.** The link samples SCK/CSn/MOSI after the 2-FF synchroniser and acts on one clock edge with start-of-clock state, like the engines: a write lands on the same edge as the engines' tick, and a FIFO port write is checked against the TXF level at the start of that clock. The frame bit counter is bounded (after 95 bits it wraps back to 64), so bursts of any length work.
 
 ## 8. Microarchitecture notes (for RTL)
 
 - **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. This path must be checked in the first synthesis run.
 - When the engine is stalled or there is no tick, the SRAM re-reads the current PC.
-- Rough area: about 650 flip-flops per engine, so about 2.5–3K cells, plus a 1.6-tile macro. The 4-engine total is about 20 tile-equivalents.
+- **Measured (Yosys, IHP SG13G2 typical lib, v0.3.1 RTL):** about 920 flip-flops and 6K cells per engine (about 100k µm² including its two FIFOs); the whole chip is about 24.7K cells and 432k µm² of standard cells plus 4 × 49.5k µm² SRAM macros, so about 630k µm² before routing. That is about 20 tile-equivalents of the 24 budgeted. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
 
 ## 9. Example programs
 
@@ -274,7 +280,17 @@ bit:  side 01                               ; SCK rising
 .wrap
 ```
 
-## 10. Changes in v0.3
+## 10. Changes in v0.3.1 (RTL bring-up, no encoding changes)
+
+| Change | Why |
+|---|---|
+| Microcode is write-only (reads return 0) | The single-port SRAM fetches every clock; a read port would need a second port or a stall. |
+| Host writes to a TXF are ignored while the previous engine links into it | One writer per FIFO; a shared write port would need arbitration. |
+| Register widths fixed (`pe_cfg_mask[]`), `CRCCFG` width field is 5 bits, IRQPIN is readable | Unimplemented bits cost flip-flops; the RTL keeps only what the spec uses. |
+| Host link and engines act on one clock edge with start-of-clock state (model split into `hostlink_pre`/`hostlink_post`) | Matches single-edge RTL; checked in lockstep. |
+| Host link bit counter bounded (wraps 96 → 64) | The model's 32-bit counter would wrap after 2³² bits and re-decode the command; the RTL needs 7 bits instead of 32. |
+
+## 10a. Changes in v0.3
 
 | Change | Why | Evidence |
 |---|---|---|

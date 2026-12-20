@@ -1,0 +1,14 @@
+# Yosys synthesis of the Tiny Tapeout top to IHP SG13G2 standard cells (area / lint estimate;
+# the real hardening flow is the TT IHP template / LibreLane). Run: make synth
+read_verilog -DSYNTHESIS -DIHP_SRAM -Irtl rtl/tt_um_hermes.v rtl/hermes_core.v rtl/hermes_hostlink.v rtl/hermes_engine.v rtl/hermes_fifo.v rtl/hermes_sram.v
+read_verilog -lib -DFUNCTIONAL build/pdk/RM_IHPSG13_1P_256x32_c2_bm_bist.v
+read_liberty -lib build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+hierarchy -check -top tt_um_hermes
+synth -top tt_um_hermes -flatten
+dfflibmap -liberty build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+abc -liberty build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+opt_clean -purge
+hilomap -singleton -hicell sg13g2_tiehi L_HI -locell sg13g2_tielo L_LO
+check -assert
+tee -o build/synth/stat.txt stat -liberty build/pdk/sg13g2_stdcell_typ_1p20V_25C.lib
+write_verilog -noattr build/synth/tt_um_hermes_gl.v
