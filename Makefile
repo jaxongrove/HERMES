@@ -52,6 +52,10 @@ $(VLIB): $(RTL_ALL) | $(BUILD)
 	$(VERILATOR) --cc --build -O2 -j 4 --public-flat-rw -Wno-fatal -Wno-lint -Wno-style -Isrc \
 	  --top-module hermes_core -Mdir $(RB)/vcore $(RTL_SRC) >/dev/null
 
+# Verilator builds libverilated.a together with the model library
+$(RB)/vcore/libverilated.a: $(VLIB)
+	@:
+
 $(RB)/model.o: $(MODEL) | $(BUILD)
 	@mkdir -p $(RB)
 	$(CC) -std=c99 -O2 -Imodel $(RENAME) -c model/hermes_model.c -o $@
