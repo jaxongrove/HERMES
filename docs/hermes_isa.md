@@ -1,6 +1,6 @@
-# HERMES: ISA and architecture spec v0.2 (draft)
+# HERMES: ISA and architecture spec v0.3 (draft)
 
-Status: **draft v0.2**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document. If the two disagree, that is a bug in one of them. Deferred items live in [`WIP.md`](../WIP.md).
+Status: **draft v0.3**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document. If the two disagree, that is a bug in one of them. Deferred items live in [`WIP.md`](../WIP.md).
 
 ## 1. Chip overview
 
@@ -43,7 +43,7 @@ Status: **draft v0.2**. Everything here can change until the ISA freeze. The C g
 | Reg | Offset | Fields |
 |---|---|---|
 | `DIV` | 0x00 | `[23:8]` INT (0 is treated as 1), `[7:0]` FRAC |
-| `SHIFT` | 0x01 | `[0]` DIR (0 = MSB-first, 1 = LSB-first), `[5:1]` W-1 (word width 1..32), `[6]` FILL, `[8:7]` PLEN (prefix length 0..3), `[11:9]` PVAL (prefix bits, bit0 sent first), `[12]` AUTOPULL, `[13]` AUTOPUSH |
+| `SHIFT` | 0x01 | `[0]` DIR (0 = MSB-first, 1 = LSB-first), `[5:1]` W-1 (word width 1..32), `[6]` FILL, `[8:7]` PLEN (prefix length 0..3), `[11:9]` PVAL (prefix bits, bit0 sent first), `[12]` AUTOPULL, `[13]` AUTOPUSH, `[14]` SPLIT (split duplex: `in` fills the slot vacated by the last `out` instead of shifting) |
 | `CODER` | 0x02 | `[1:0]` MODE (0 NRZ, 1 NRZI, 2 MAN), `[2]` NRZI_T (data value that causes a transition: 0 for USB), `[3]` IDLE (NRZI line level after `CSYNC`), `[5:4]` STUFF (0 off, 1 "N ones, insert 0" as in USB, 2 "N identical, insert complement" as in CAN), `[9:6]` N, `[10]` INV (invert DOUT) |
 | `CRCPOLY` | 0x03 | Polynomial (normal form without the top bit, or reflected form if REFL) |
 | `CRCINIT` | 0x04 | Initial value |
@@ -55,7 +55,7 @@ Status: **draft v0.2**. Everything here can change until the ISA freeze. The C g
 | `R0`, `R1` | 0x0A, 0x0B | 16-bit counter reload values |
 | `LUT0`, `LUT1` | 0x0C, 0x0D | `[15:0]` truth table, `[20:16]` sel0, `[25:21]` sel1, `[30:26]` sel2. sel3 is in `LUTX`. |
 | `LUTX` | 0x0E | `[4:0]` LUT0 sel3, `[9:5]` LUT1 sel3 |
-| `PCCFG` | 0x0F | `[7:0]` ENTRY, `[15:8]` WRAP_BOTTOM, `[23:16]` WRAP_TOP, `[24]` WRAP_EN |
+| `PCCFG` | 0x0F | `[7:0]` ENTRY, `[15:8]` WRAP_BOTTOM, `[23:16]` WRAP_TOP, `[24]` WRAP_EN, `[25]` INIT_S0, `[26]` INIT_S1, `[27]` INIT_DOUT. The INIT bits load S0/S1/DOUT when PCCFG is written while the engine is stopped and again at RUN, so pins can be enabled without glitching a bus. Assembler: `.init s0=1 s1=1 dout=1`. |
 | `FIFOCFG` | 0x10 | `[1]` RX_DST (0 host, 1 link: `push` and autopush go to the next engine's TXF). Bit 0 is reserved. The host can always write any TXF. |
 | `VPSEL` | 0x11 | 8 x 4-bit physical input select. VP*k* = `[4k+3:4k]`, where 0..7 = `ui_in[0..7]` and 8..15 = `uio[0..7]`. |
 | `FIFO` | 0x3F | Data port. A write pushes TXF. A read pops RXF. |
@@ -105,7 +105,7 @@ Assembler syntax: `side S1S0` with a 2-bit binary value (for example `side 01`),
 |---|---|---|
 | 0 | | none |
 | 1 | `out` | Shift SR by 1 in the configured direction. The bit shifted out goes through the line coder into DOUT. It updates CRC if enabled. |
-| 2 | `in` | Shift VP0 (through the decoder) into SR (at bit 0 for MSB-first, bit 31 for LSB-first). Updates CRC if enabled. |
+| 2 | `in` | Shift VP0 (through the decoder) into SR (at bit 0 for MSB-first, bit 31 for LSB-first). Updates CRC if enabled. With SPLIT=1 the bit is written into that same position **without shifting**, so it lands in the slot the previous `out` vacated. That gives PIO-style separate OSR/ISR timing (drive on one edge, sample on the other) with one shift register, as I2C, SPI target and JTAG need. |
 | 3 | `xfer` | `out` and `in` in the same shift (full duplex). The CRC is updated with the **output** bit. |
 | 4 | `pull` | `SR ← justify(TXF.pop)`. Stalls while TXF is empty. |
 | 5 | `push` | `RXF.push(extract(SR))`. Stalls while RXF is full. Resets the autopush bit count. |
@@ -203,7 +203,7 @@ There are 15 output pin config registers. Global addresses 0x10–0x16 are `uo_o
 
 Output enable for `uio` pins: OD mode gives `OE = !value`, or 0 if role DOUT and DOE=0. Otherwise role DOUT gives `OE = DOE`, and the other roles give `OE = 1`.
 
-All inputs pass through a 2-FF synchroniser before reaching any engine. A `uio` pin reads back its own pad value, so open-drain lines see themselves.
+All inputs pass through a 2-FF synchroniser before reaching any engine or the host link. **Timing:** a pad value sampled at clock edge *k* is first used by engine logic at edge *k*+2, so state changes at *k*+2. An output changed at edge *k* is sampled back at edge *k*+1. A `uio` pin reads back its own pad value, so open-drain lines see themselves.
 
 ## 7. Host link (SPI target, mode 0, MSB-first)
 
@@ -211,11 +211,12 @@ Pins: `ui_in[7]` SCK, `ui_in[6]` CSn, `ui_in[5]` MOSI, `uo_out[7]` MISO. The SCK
 
 Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, then `CSn↑`. The address auto-increments after each word, except for FIFO ports.
 
-- `cmd 0x02` writes. `cmd 0x03` reads, with 8 dummy clocks after the address before the first data word.
+- `cmd 0x02` writes. Each word takes effect when its 32nd bit is received, and an incomplete word is discarded when CSn rises.
+- `cmd 0x03` reads, with 8 dummy clocks after the address. A word is *peeked* when its first bit goes onto MISO (on the SCK falling edge), and a FIFO pop is *committed* only when the host samples that first bit. Ending a read early (raising CSn) therefore never loses FIFO data.
 
 | Address | Contents |
 |---|---|
-| 0x0000 | ID (RO) = `0x48524D02` |
+| 0x0000 | ID (RO) = `0x48524D03` |
 | 0x0001 | CTRL: `[3:0]` RUN, `[7:4]` GO. Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
 | 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky) |
 | 0x0003 | IRQ clear: write 1s. `[3:0]` IRQ, `[19:16]` OVF |
@@ -273,7 +274,16 @@ bit:  side 01                               ; SCK rising
 .wrap
 ```
 
-## 10. v0.1 open questions: how they were resolved
+## 10. Changes in v0.3
+
+| Change | Why | Evidence |
+|---|---|---|
+| `SHIFT.SPLIT` split-duplex `in` | I2C (drive SDA while SCL is low, sample while it is high) and SPI target mode both need output and input on different edges. With one SR, `out`+`in` shifted twice per bit. | `programs/i2c_ctrl.hasm`, `i2c_target.hasm`, `spi_target_mode0.hasm`, tested in `test_i2c.c` and `test_system.c` |
+| `PCCFG` INIT_S0/S1/DOUT | At reset S0=0, so enabling an open-drain SCL pin pulled the bus low until the first instruction ran, which the bus monitor flagged as a protocol violation. | `test_i2c.c` monitor, `test_units.c` |
+| Host link defined at bit level | Read peek/commit, aborted frames, synchroniser timing | `test_chip.c` host link tests |
+| Synchroniser timing pinned to RTL behaviour (pad at *k* → state at *k*+2) | The model previously used the new value one clock early | `test_chip.c` sync test |
+
+## 11. v0.1 open questions: how they were resolved
 
 Each option was tried on the golden model (`test/model/test_v02.c`). Anything not needed for core functionality is tracked in [`WIP.md`](../WIP.md).
 

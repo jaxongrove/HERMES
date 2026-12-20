@@ -20,6 +20,10 @@ Priority: **P1** = needed for a stretch protocol we plan to demo. **P2** = impro
 | W10 | P2 | **IMM slot sharing** | `ldi`/`ldc` can't share an instruction with a jump, which makes dispatch-table entries 2 instructions. | A 2-bit "IMM owner" field, or a separate 4-bit small-immediate field. | Ergonomics only. |
 | W11 | P2 | **USB-LS electrical details** | Low-speed J is D+ low / D- high (the opposite of the test's abstract levels). It also needs a 1.5 kΩ pull-up on D-, keep-alive EOPs, and a turnaround ACK within 7.5 bit times. | Pin config INV on both lines. Document the Pmod. Write a device-side ACK/NAK state machine in microcode. | |
 | W12 | P3 | **Single source of truth for ISA tables** | The assembler (Python), model (C header) and RTL (Verilog) each encode the fields. | Generate all three from one YAML/JSON table. | Do this before RTL churn starts. |
+| W14 | P2 | **SPI target speed** | The inter-byte reload (push, `txe` test, pull, first `out`) limits SCK to about clk/20 (3 MHz at 60 MHz), and the controller needs a gap of about 1 SCK period between bytes. | Autopull + autopush with split mode would remove most of the reload ticks. A "`txe` → `ldi 0xff`" fallback in hardware (pull default value). | `spi_target_mode0.hasm`, tested at H=10 clocks with a 2H byte gap. |
+| W15 | P2 | **I2C extras** | Not needed for the 7-bit demo: 10-bit addressing, general call, multi-controller arbitration (W2), bus-stuck recovery (9 clocks), timeouts. | Microcode only, apart from arbitration. | |
+| W16 | P2 | **SPI modes 1–3** | Not demonstrated yet. CPOL comes from the side-pin idle level and CPHA from the instruction order, so no ISA change is expected. | Add programs and tests. | |
+| W17 | P3 | **Host link read cost** | Each read frame has a 32-clock header (cmd + addr + dummy). Polling STATUS then reading FIFOs takes 2 frames. | A combined "status + FIFO" read address, or the IRQ pin to avoid polling. | |
 | W13 | P3 | **`ldi` → `push` asymmetry** | `ldi` justifies for shifting *out*, and `push` extracts what was shifted *in*, so the two don't round-trip unless W=32. | Document only (by design), or add an `ldi` variant. | Found by `flow_test.hasm`. |
 
 ## Closed
@@ -30,3 +34,11 @@ Priority: **P1** = needed for a stretch protocol we plan to demo. **P2** = impro
 | Q4 | `FIFOCFG.TX_SRC` | Removed in v0.2. |
 | — | Line-rate streaming had a 1-tick gap per word | Fixed in v0.2: autopull / autopush. |
 | — | Stuff bit shorter than a data bit when DLY > 0 | Fixed in v0.2: a replay honours DLY. |
+| — | I2C/SPI target need separate drive and sample edges with one SR | Fixed in v0.3: `SHIFT.SPLIT`. |
+| — | Enabling an open-drain pin glitched the bus (S0 resets to 0) | Fixed in v0.3: PCCFG INIT_S0/S1/DOUT. |
+
+## Review log
+
+| Date | Milestone | Outcome |
+|---|---|---|
+| 2026-12-20 | Golden model complete (v0.3) | Added W14–W17. No item blocks UART/SPI/I2C. W1–W5 stay P1 for the CAN/USB/10BASE-T stretch goals. Next review: end of RTL week (Dec 28). |

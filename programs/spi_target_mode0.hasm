@@ -1,0 +1,23 @@
+; SPI target, mode 0, MSB-first, 8-bit, full duplex. tick = clk.
+; VP0 = MOSI, VP1 = SCK, VP2 = CSn. MISO = DOUT (released while CSn is high).
+; Each byte received is pushed to RX. Each byte sent comes from TX, or 0xFF if TX is empty.
+; SCK may run up to about clk/20 (the inter-byte reload takes a few ticks).
+.cfg shift dir=msb w=8 split=1
+.cfg lut0 tt=0xE000 sel0=p1 sel1=p2   ; LUT0 = SCK high or CS released
+.cfg lut1 tt=0xD000 sel0=p1 sel1=p2   ; LUT1 = SCK low  or CS released
+
+idle:   wait !p2, release          ; wait for CS
+load:   jmp txe empty
+        pull, drive
+        jmp go
+empty:  ldi 0xff, drive
+go:     out, ldc c0 7              ; MSB on MISO before the first rising edge
+bit:    wait lut0                  ; SCK rising
+        jmp p2 idle                ; CS released mid-byte: abort
+        in                         ; sample MOSI (split: fills the slot vacated by out)
+        wait lut1                  ; SCK falling
+        jmp p2 idle
+        jmp c0z done
+        out, dec c0, jmp bit       ; next MISO bit
+done:   push
+        jmp load

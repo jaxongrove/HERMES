@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+static void hostlink_clock(pe_chip_t *c);
+
 /* ---------------- FIFO ---------------- */
 static int fifo_full(const pe_fifo_t *f) { return f->n == PE_FIFO_DEPTH; }
 static int fifo_empty(const pe_fifo_t *f) { return f->n == 0; }
@@ -30,6 +32,7 @@ static int sh_plen(const pe_engine_t *E) { return CFGF(E, CFG_SHIFT, 7, 2); }
 static int sh_pval(const pe_engine_t *E) { return CFGF(E, CFG_SHIFT, 9, 3); }
 static int sh_apull(const pe_engine_t *E) { return CFGF(E, CFG_SHIFT, 12, 1); }
 static int sh_apush(const pe_engine_t *E) { return CFGF(E, CFG_SHIFT, 13, 1); }
+static int sh_split(const pe_engine_t *E) { return CFGF(E, CFG_SHIFT, 14, 1); }
 
 static int cd_mode(const pe_engine_t *E) { return CFGF(E, CFG_CODER, 0, 2); }
 static int cd_nrzit(const pe_engine_t *E) { return CFGF(E, CFG_CODER, 2, 1); }
@@ -217,8 +220,18 @@ static uint32_t conditions(const pe_chip_t *c, int idx, uint8_t vp) {
 }
 
 /* ---------------- engine step (one tick) ---------------- */
+/* PCCFG[25] S0, [26] S1, [27] DOUT: pin state before the first instruction (applied when
+   PCCFG is written while stopped and at RUN), so enabling a pin never glitches the bus. */
+static void engine_init_pins(pe_engine_t *E) {
+  uint32_t p = E->cfg[CFG_PCCFG];
+  E->s0 = (p >> 25) & 1;
+  E->s1 = (p >> 26) & 1;
+  E->dout = (p >> 27) & 1;
+}
+
 static void engine_init_run(pe_engine_t *E) {
   E->pc = E->cfg[CFG_PCCFG] & 0xff;
+  engine_init_pins(E);
   E->dly = 0;
   E->sp = 0;
   E->orem = 0; /* SR starts empty: the first out with autopull loads a word */
@@ -297,7 +310,12 @@ static void engine_tick(pe_chip_t *c, int idx) {
   case SH_IN: {
     int b = coder_decode(E, vp & 1);
     if (coder_destuff(E, b)) { E->replays++; E->dly = PE_F_DLY(ins); goto end; } /* replay keeps 1+DLY ticks */
-    sr_shift(E, b);
+    if (sh_split(E)) { /* split duplex: fill the slot vacated by the last out, no shift */
+      if (sh_dir(E)) E->sr = (E->sr & 0x7fffffffu) | ((uint32_t)b << 31);
+      else E->sr = (E->sr & ~1u) | (uint32_t)b;
+    } else {
+      sr_shift(E, b);
+    }
     crc_bit(E, b);
     in_done(E, rxdst);
     break;
@@ -410,7 +428,7 @@ static void compute_outputs(pe_chip_t *c) {
       oe |= (uint8_t)(1 << (p - 7));
     }
   }
-  c->uo_out = uo; /* uo_out[7] (MISO) is driven by the host link in RTL; not modelled here */
+  c->uo_out = (uint8_t)((uo & 0x7f) | (c->hl.miso << 7));
   c->uio_out = uio;
   c->uio_oe = oe;
 }
@@ -418,6 +436,7 @@ static void compute_outputs(pe_chip_t *c) {
 /* ---------------- public API ---------------- */
 void pe_reset(pe_chip_t *c) {
   memset(c, 0, sizeof(*c));
+  c->hl.prev_cs = 1;
   for (int i = 0; i < PE_NUM_ENGINES; i++) coder_sync(&c->e[i]);
   compute_outputs(c);
 }
@@ -427,9 +446,10 @@ uint8_t pe_uio_pad(const pe_chip_t *c, uint8_t uio_ext) {
 }
 
 void pe_clock(pe_chip_t *c, uint8_t ui_in, uint8_t uio_ext) {
+  /* All logic this clock sees sync2 as it was before the edge, exactly like RTL with a
+     2-FF synchroniser: a pad value sampled at edge k first affects state at edge k+2. */
   uint16_t pads = (uint16_t)(ui_in | (pe_uio_pad(c, uio_ext) << 8));
-  c->sync2 = c->sync1;
-  c->sync1 = pads;
+  hostlink_clock(c);
   for (int i = 0; i < PE_NUM_ENGINES; i++) {
     c->snap_flag[i] = c->e[i].flag;
     c->snap_txf_n[i] = c->e[i].txf.n;
@@ -442,6 +462,8 @@ void pe_clock(pe_chip_t *c, uint8_t ui_in, uint8_t uio_ext) {
     E->acc += 256;
     if (E->acc >= period) { E->acc -= period; engine_tick(c, i); }
   }
+  c->sync2 = c->sync1;
+  c->sync1 = pads;
   compute_outputs(c);
   c->cycle++;
 }
@@ -462,7 +484,10 @@ void pe_write(pe_chip_t *c, uint16_t addr, uint32_t data) {
   } else if (addr >= PE_A_ENG(0) && addr < PE_A_ENG(PE_NUM_ENGINES)) {
     int e = (addr >> 8) - 1, r = addr & 0xff;
     if (r == CFG_FIFO) fifo_push(&c->e[e].txf, data);
-    else if (r < CFG_NREGS) c->e[e].cfg[r] = data;
+    else if (r < CFG_NREGS) {
+      c->e[e].cfg[r] = data;
+      if (r == CFG_PCCFG && !((c->run >> e) & 1)) engine_init_pins(&c->e[e]);
+    }
   } else if (addr >= PE_A_UC(0) && addr < PE_A_UC(PE_NUM_ENGINES)) {
     int e = (addr - PE_A_UC(0)) >> 8;
     if (!((c->run >> e) & 1)) c->e[e].uc[addr & 0xff] = data;
@@ -470,7 +495,7 @@ void pe_write(pe_chip_t *c, uint16_t addr, uint32_t data) {
   compute_outputs(c);
 }
 
-uint32_t pe_read(pe_chip_t *c, uint16_t addr) {
+static uint32_t read_internal(pe_chip_t *c, uint16_t addr, int pop) {
   if (addr == PE_A_ID) return PE_ID_VALUE;
   if (addr == PE_A_CTRL) return c->run | (uint32_t)c->go << 4;
   if (addr == PE_A_STATUS) {
@@ -487,12 +512,58 @@ uint32_t pe_read(pe_chip_t *c, uint16_t addr) {
   if (addr >= PE_A_PINCFG && addr < PE_A_PINCFG + PE_NUM_OUTPINS) return c->pincfg[addr - PE_A_PINCFG];
   if (addr >= PE_A_ENG(0) && addr < PE_A_ENG(PE_NUM_ENGINES)) {
     int e = (addr >> 8) - 1, r = addr & 0xff;
-    if (r == CFG_FIFO) return fifo_pop(&c->e[e].rxf);
+    if (r == CFG_FIFO) {
+      pe_fifo_t *f = &c->e[e].rxf;
+      if (!pop) return fifo_empty(f) ? 0 : f->d[f->rd];
+      return fifo_pop(f);
+    }
     if (r < CFG_NREGS) return c->e[e].cfg[r];
   }
   if (addr >= PE_A_UC(0) && addr < PE_A_UC(PE_NUM_ENGINES))
     return c->e[(addr - PE_A_UC(0)) >> 8].uc[addr & 0xff];
   return 0;
+}
+
+uint32_t pe_read(pe_chip_t *c, uint16_t addr) { return read_internal(c, addr, 1); }
+
+static int is_fifo_port(uint16_t addr) {
+  return addr >= PE_A_ENG(0) && addr < PE_A_ENG(PE_NUM_ENGINES) && (addr & 0xff) == CFG_FIFO;
+}
+
+/* Host link SPI target, clocked from the synchronised pins (sync2). Mode 0, MSB first.
+   Frame: cmd(8) addr(16) then 32-bit words (write) or 8 dummy bits + 32-bit words (read).
+   Reads peek a word when its first bit is put on MISO and only commit a FIFO pop when the
+   host samples that first bit, so ending a read early never loses FIFO data. */
+static void hostlink_clock(pe_chip_t *c) {
+  pe_hostlink_t *h = &c->hl;
+  int sck = (c->sync2 >> 7) & 1, cs = (c->sync2 >> 6) & 1, mosi = (c->sync2 >> 5) & 1;
+  if (cs) {
+    h->nbits = 0;
+    h->miso = 0;
+  } else if (h->prev_cs) {
+    h->nbits = 0; /* CSn fell: new frame */
+    h->miso = 0;
+  } else if (!h->prev_sck && sck) { /* rising edge: sample */
+    h->shin = (h->shin << 1) | (uint32_t)mosi;
+    h->nbits++;
+    uint32_t n = h->nbits;
+    if (n == 8) h->cmd = (uint8_t)h->shin;
+    else if (n == 24) h->addr = (uint16_t)h->shin;
+    else if (n > 24 && h->cmd == 0x02 && (n - 24) % 32 == 0) {
+      pe_write(c, h->addr, h->shin);
+      if (!is_fifo_port(h->addr)) h->addr++;
+    } else if (n > 32 && h->cmd == 0x03) {
+      uint32_t wb = (n - 33) % 32; /* bit index within word that host just sampled */
+      if (wb == 0 && is_fifo_port(h->addr)) (void)read_internal(c, h->addr, 1); /* commit pop */
+      if (wb == 31 && !is_fifo_port(h->addr)) h->addr++;
+    }
+  } else if (h->prev_sck && !sck && h->cmd == 0x03 && h->nbits >= 32) { /* falling: drive next bit */
+    uint32_t wb = (h->nbits - 32) % 32;
+    if (wb == 0) h->shout = read_internal(c, h->addr, 0);
+    h->miso = (uint8_t)((h->shout >> (31 - wb)) & 1);
+  }
+  h->prev_sck = (uint8_t)sck;
+  h->prev_cs = (uint8_t)cs;
 }
 
 int pe_load_image(pe_chip_t *c, int e, const char *path) {

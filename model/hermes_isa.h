@@ -50,6 +50,6 @@ enum pe_cfg {
 #define PE_A_PINCFG 0x0010 /* .. 0x001e */
 #define PE_A_ENG(e) (0x0100u * ((e) + 1))
 #define PE_A_UC(e) (0x1000u + 0x100u * (e))
-#define PE_ID_VALUE 0x48524D02u /* "HRM" v2 */
+#define PE_ID_VALUE 0x48524D03u /* "HRM" v3 */
 
 #endif

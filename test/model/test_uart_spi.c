@@ -65,8 +65,8 @@ static void test_uart(void) {
   pe_chip_t c;
   pe_reset(&c);
   CHECK(pe_read(&c, PE_A_ID) == PE_ID_VALUE, "ID");
-  CHECK(pe_load_image(&c, 0, "programs/uart_tx.img") == 0, "load uart_tx.img");
-  CHECK(pe_load_image(&c, 1, "programs/uart_rx.img") == 0, "load uart_rx.img");
+  CHECK(pe_load_image(&c, 0, "build/uart_tx.img") == 0, "load uart_tx.img");
+  CHECK(pe_load_image(&c, 1, "build/uart_rx.img") == 0, "load uart_rx.img");
   /* engine1 VP0 = ui_in[0] (vpsel nibble 0 = 0, the default) */
   pe_write(&c, PE_A_PINCFG + 0, pincfg(0, 0, 0, 0, 0, 1)); /* uo_out[0] = E0 DOUT, idle 1 */
   pe_write(&c, PE_A_CTRL, 0x3);
@@ -133,7 +133,7 @@ static void test_spi(void) {
   pe_chip_t c;
   pe_reset(&c);
   const int E = 2;
-  CHECK(pe_load_image(&c, E, "programs/spi_ctrl_mode0.img") == 0, "load spi image");
+  CHECK(pe_load_image(&c, E, "build/spi_ctrl_mode0.img") == 0, "load spi image");
   pe_write(&c, PE_A_ENG(E) + CFG_VPSEL, 1); /* VP0 = ui_in[1] = MISO */
   pe_write(&c, PE_A_PINCFG + 1, pincfg(E, 1, 0, 0, 0, 0)); /* uo_out[1] = SCK (S0) */
   pe_write(&c, PE_A_PINCFG + 2, pincfg(E, 2, 0, 0, 0, 1)); /* uo_out[2] = CSn (S1) */

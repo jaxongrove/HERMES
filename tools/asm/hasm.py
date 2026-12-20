@@ -12,6 +12,7 @@ Directives:
     .entry                    next instruction is the entry point (default: address 0)
     .wrap_target / .wrap      wrap bottom / wrap top (sequential flow at .wrap goes to .wrap_target)
     .cfg REG field=value ...  set engine config register fields (see CFG_FIELDS)
+    .init s0=1 s1=1 dout=1    pin state before the first instruction (PCCFG[27:25])
 Output (.img): text lines "cfg RR VVVVVVVV" and "uc PP VVVVVVVV" (hex), loaded per engine.
 """
 import argparse
@@ -32,7 +33,7 @@ COND.update({f"e{k}": 24 + k for k in range(8)})
 CFG_FIELDS = {
     "div": (0x00, {"int": (8, 16), "frac": (0, 8)}),
     "shift": (0x01, {"dir": (0, 1), "w": (1, 5), "fill": (6, 1), "plen": (7, 2), "pval": (9, 3),
-                     "autopull": (12, 1), "autopush": (13, 1)}),
+                     "autopull": (12, 1), "autopush": (13, 1), "split": (14, 1)}),
     "coder": (0x02, {"mode": (0, 2), "nrzi_t": (2, 1), "idle": (3, 1), "stuff": (4, 2),
                      "n": (6, 4), "inv": (10, 1)}),
     "crcpoly": (0x03, {"v": (0, 32)}),
@@ -72,6 +73,7 @@ class Assembler:
         self.entry = 0
         self.wrap_bottom = None
         self.wrap_top = None
+        self.init_pins = 0
 
     def num(self, tok, line):
         tok = tok.strip()
@@ -125,6 +127,13 @@ class Assembler:
                     if not insts:
                         raise AsmError(f"line {lineno}: .wrap before any instruction")
                     self.wrap_top = len(insts) - 1
+                elif d == ".init":
+                    for a in parts[1:]:
+                        k, v = a.split("=", 1)
+                        bit = {"s0": 25, "s1": 26, "dout": 27}.get(k.lower())
+                        if bit is None or v not in ("0", "1"):
+                            raise AsmError(f"line {lineno}: .init takes s0=, s1=, dout= with 0 or 1")
+                        self.init_pins = (self.init_pins & ~(1 << bit)) | (int(v) << bit)
                 elif d == ".cfg":
                     self.cfg_directive(parts[1:], lineno)
                 else:
@@ -262,7 +271,7 @@ class Assembler:
         if self.wrap_top is not None:
             bottom = self.wrap_bottom if self.wrap_bottom is not None else 0
             pccfg |= (bottom << 8) | (self.wrap_top << 16) | (1 << 24)
-        self.cfg[0x0F] = pccfg
+        self.cfg[0x0F] = pccfg | self.init_pins
         return words
 
 

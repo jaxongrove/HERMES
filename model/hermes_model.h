@@ -34,8 +34,20 @@ typedef struct {
   uint64_t ticks, stalls, replays;
 } pe_engine_t;
 
+/* Host link: SPI target (mode 0) on ui_in[7]=SCK, ui_in[6]=CSn, ui_in[5]=MOSI, uo_out[7]=MISO */
+typedef struct {
+  uint8_t prev_sck, prev_cs;
+  uint32_t nbits;  /* rising edges since CSn fell */
+  uint32_t shin;   /* MOSI shift register */
+  uint8_t cmd;
+  uint16_t addr;
+  uint32_t shout;  /* MISO word being sent */
+  uint8_t miso;
+} pe_hostlink_t;
+
 typedef struct {
   pe_engine_t e[PE_NUM_ENGINES];
+  pe_hostlink_t hl;
   uint32_t pincfg[PE_NUM_OUTPINS];
   uint32_t irqpin;
   uint8_t run, go;

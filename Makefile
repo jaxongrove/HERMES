@@ -1,27 +1,29 @@
-# Golden-model build and tests. Run `make test` from this directory.
+# HERMES golden model: build and run every testbench.  `make test` from the repo root.
 CC ?= gcc
-CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Imodel
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Imodel -Itest/model
 BUILD ?= build
-PROGS := $(patsubst %.hasm,%.img,$(wildcard programs/*.hasm))
+SRCS  := $(wildcard programs/*.hasm)
+IMGS  := $(patsubst programs/%.hasm,$(BUILD)/%.img,$(SRCS))
+TESTS := $(patsubst test/model/%.c,$(BUILD)/%,$(wildcard test/model/test_*.c))
+MODEL := model/hermes_model.c model/hermes_model.h model/hermes_isa.h
 
 all: test
 
-programs/%.img: programs/%.hasm tools/asm/hasm.py
+$(BUILD)/%.img: programs/%.hasm tools/asm/hasm.py | $(BUILD)
 	python3 tools/asm/hasm.py $< -o $@
 
-$(BUILD)/test_uart_spi: test/model/test_uart_spi.c model/hermes_model.c model/hermes_model.h model/hermes_isa.h
-	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ test/model/test_uart_spi.c model/hermes_model.c
+$(BUILD)/test_%: test/model/test_%.c test/model/tb.h $(MODEL) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $< model/hermes_model.c
 
-$(BUILD)/test_v02: test/model/test_v02.c model/hermes_model.c model/hermes_model.h model/hermes_isa.h
-	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ test/model/test_v02.c model/hermes_model.c
+$(BUILD):
+	mkdir -p $(BUILD)
 
-test: $(PROGS) $(BUILD)/test_uart_spi $(BUILD)/test_v02
-	$(BUILD)/test_uart_spi
-	$(BUILD)/test_v02
+test: $(IMGS) $(TESTS)
+	@fail=0; for t in $(TESTS); do echo "== $$t"; ./$$t || fail=1; done; \
+	python3 tools/asm/test_hasm.py || fail=1; \
+	if [ $$fail = 0 ]; then echo "*** ALL TESTBENCHES PASS ***"; else echo "*** FAILURES ***"; exit 1; fi
 
 clean:
-	rm -rf $(BUILD) programs/*.img
+	rm -rf $(BUILD)
 
 .PHONY: all test clean

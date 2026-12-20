@@ -1,0 +1,54 @@
+; I2C target, 7-bit address = MATCH[7:1] (set .cfg match or write MATCH from the host).
+; Write transfers: each received byte is pushed to RX and ACKed (SCL is stretched while RX is full).
+; Read transfers: bytes come from TX (SCL is stretched until the host supplies one).
+; Pins: SDA = DOUT (uio, open drain). SCL = S0 (uio, open drain, only pulled low to stretch).
+;       VP0 = SDA pad, VP1 = SCL pad. DIV=4 (15 MHz sampling) is fine up to 400 kHz.
+.cfg div int=4
+.cfg shift dir=msb w=8
+.cfg match v=0x84                  ; address 0x42
+.cfg mmask v=0xFE
+.cfg lut0 tt=0x8000 sel0=e0 sel1=p1   ; LUT0 = SDA changed while SCL high (START or STOP)
+.cfg lut1 tt=0x4000 sel0=p1           ; LUT1 = SCL low
+.init s0=1                         ; SCL released before the first instruction
+
+idle:   release, side 01, fclr     ; not addressed: SDA and SCL released
+wst:    wait lut0
+        jmp p0 wst                 ; SDA rose: STOP, keep waiting
+start:  wait !p1, ldc c0 7, release, side 01   ; SCL low after START / ACK
+rbit:   wait p1, in                ; SCL rising: sample SDA
+        disp tbl                   ; watch the SCL-high phase for START/STOP
+.align 4
+tbl:    disp tbl                   ; 00: still high, no SDA change
+        jmp edge                   ; 01: SDA changed while SCL high
+        jmp nbit                   ; 10: SCL went low
+        jmp edge                   ; 11
+edge:   jmp p0 idle                ; SDA high now: STOP
+        fclr, jmp start            ; repeated START: next byte is an address
+nbit:   dec c0, jmp !c0z rbit
+        jmp flag wdata             ; data byte in a write transfer
+        jmp !match idle            ; address byte for someone else
+        jmp srlsb rd               ; R/W = 1: read transfer
+        fset                       ; write transfer: following bytes are data
+        jmp ack
+wdata:  push, side 00              ; hand the byte to the host (stretch SCL if RX full)
+ack:    ldi 0
+        out, drive, side 01        ; ACK: SDA low, release SCL
+        wait p1
+        wait !p1
+        jmp start
+rd:     ldi 0
+        out, drive, side 01        ; ACK the address
+        wait p1
+        wait !p1
+txb:    pull, side 00              ; stretch SCL until the host supplies a byte
+        out, drive, ldc c0 7       ; bit 7 on SDA
+        side 01                    ; release SCL
+txl:    wait p1
+        wait !p1
+        jmp c0z txack
+        out, dec c0, jmp txl
+txack:  release                    ; controller ACK/NACK slot
+        wait p1
+        jmp p0 idle                ; NACK: transfer over (STOP follows)
+        wait !p1
+        jmp txb

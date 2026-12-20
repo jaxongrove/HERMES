@@ -6,7 +6,7 @@
 
 HERMES has no UART block, SPI block or I2C block. It has **four small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** architecture and ISA v0.2 are drafted. The C golden model and assembler work, and example programs pass on the model. RTL is next. See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.3. The C golden model is feature-complete, including the bit-level SPI host link. It is covered by unit, chip-level, protocol and system testbenches (all passing; 22/22 injected bugs caught). RTL is next. See the [roadmap](#roadmap).
 
 ---
 
@@ -55,10 +55,13 @@ The full spec is in [`docs/hermes_isa.md`](docs/hermes_isa.md).
 |---|---|
 | UART 8N1 TX/RX (any baud via fractional divider) | ✅ passes on golden model |
 | SPI controller, mode 0 | ✅ passes on golden model |
+| SPI target, mode 0 (multi-byte frames, abort, MISO release) | ✅ passes on golden model |
+| I2C controller, 100 / 400 kHz, repeated START, clock stretching | ✅ vs independent EEPROM model |
+| I2C target, 7-bit address, read/write, stretches SCL when its FIFOs need the host | ✅ vs independent controller model, and against the on-chip controller |
+| Protocol bridging (e.g. UART → SPI) through engine link FIFOs | ✅ no host in the data path |
 | 10 Mbit/s Manchester (10BASE-T line coding) TX + microcode RX | ✅ on model at 60 MHz with ≤1 clk jitter. Margin work in [WIP W5](WIP.md) |
 | USB low-speed line layer (NRZI + bit stuffing + CRC16) | ✅ TX/RX loopback on model, checked by an independent decoder |
-| I2C controller and target (100/400 kHz, clock stretching) | 🔜 next |
-| SPI modes 1–3, SPI target | 🔜 |
+| SPI modes 1–3 | 🔜 (same engine, different instruction order) |
 | 1-Wire, WS2812, I2S, JTAG/SWD, PS/2, DMX512, LIN | planned |
 | CAN 2.0 | planned (needs [WIP W1/W2](WIP.md)) |
 
@@ -72,7 +75,8 @@ The full spec is in [`docs/hermes_isa.md`](docs/hermes_isa.md).
 | `model/` | C cycle-accurate golden model (`hermes_model.c`) |
 | `tools/asm/hasm.py` | Assembler: `.hasm` source to `.img` load image |
 | `programs/` | Example microprograms |
-| `test/model/` | Golden-model tests |
+| `test/model/` | Golden-model testbenches (unit, chip, protocol, system). See [`docs/verification.md`](docs/verification.md) |
+| `tools/mutation_test.py` | Injects bugs into the model to check that the testbenches catch them |
 | `src/`, `test/` (cocotb) | Tiny Tapeout RTL and tests *(coming)* |
 
 ## Quick start
@@ -80,7 +84,8 @@ The full spec is in [`docs/hermes_isa.md`](docs/hermes_isa.md).
 You need `gcc`, `make` and `python3`.
 
 ```sh
-make test          # assembles programs/*.hasm, builds the model, runs all model tests
+make test                       # assembles programs/*.hasm, builds the model, runs every testbench
+python3 tools/mutation_test.py  # optional: checks the testbenches catch 22 injected model bugs
 ```
 
 Assemble a single program and see a listing:
@@ -112,7 +117,8 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 | Week | Goal |
 |---|---|
 | Dec 20–21 | ✅ Architecture choice, ISA v0.1 → v0.2, golden model, assembler |
-| Dec 22–28 | I2C controller/target on model. Skeleton RTL hardened once with the SRAM macros |
+| Dec 20 | ✅ Golden model complete (host link, split duplex, init pins), unit/chip/protocol/system testbenches, I2C + SPI target |
+| Dec 22–28 | Skeleton RTL hardened once with the SRAM macros. Verilator lockstep harness |
 | Dec 29–Jan 4 | Full engine RTL, host link, crossbar. Verilator lockstep against the C model and cocotb tests |
 | Jan 5–11 | Stretch protocols, random and formal tests, timing closure at ≥60 MHz |
 | Jan 12–18 | RTL freeze (Jan 13), gate-level sim, precheck, write-up |
@@ -120,9 +126,10 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 ## Verification approach
 
 1. **The golden model is the spec.** The C model implements `docs/hermes_isa.md` cycle for cycle, and every program is proven on it first.
-2. **Independent checkers.** Protocol tests check the pins with reference decoders written separately from the model, so a model bug can't hide itself.
-3. **Lockstep co-simulation** (planned): Verilator RTL against the C model, comparing state every cycle.
-4. **cocotb** pin-level tests in the Tiny Tapeout harness, plus gate-level simulation.
+2. **Layered testbenches.** Unit tests per engine block, chip-level tests for the connections (crossbar, synchronisers, host link, link FIFOs), protocol tests against independent device models (EEPROM, SPI, UART, USB-LS and Manchester decoders, an I2C bus monitor), and system tests (boot over the host link only, protocol bridge, all four engines at once). Details are in [`docs/verification.md`](docs/verification.md).
+3. **Independent checkers.** Protocol tests check the pins with reference decoders written separately from the model, so a model bug can't hide itself. Mutation testing confirms the testbenches catch injected bugs.
+4. **Lockstep co-simulation** (planned): Verilator RTL against the C model, comparing state every cycle.
+5. **cocotb** pin-level tests in the Tiny Tapeout harness, plus gate-level simulation.
 
 ## AI usage
 

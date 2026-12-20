@@ -1,0 +1,37 @@
+; I2C controller (100 kHz at 60 MHz; DIV=21 gives ~400 kHz). Open-drain bus, clock stretching.
+; Pins: SCL = S0 (uio, open drain). SDA = DOUT gated by S1 (uio, open drain, GATE=1).
+;       VP0 = SDA pad, VP1 = SCL pad.
+; TX word (11 bits): [10] START before, [9] STOP after, [8:1] byte, [0] ack bit to send.
+;   Write a byte: ack bit = 1 (release SDA, read the target's ACK).
+;   Read a byte:  byte = 0xFF (release), ack bit = 0 for ACK or 1 for NACK.
+; RX word (one per byte): [8:1] byte seen on SDA, [0] ACK bit seen (0 = ACK). Bits 10:9 = 1.
+; 7 ticks per SCL bit: 4 low, 3 high (meets tLOW >= 1.3 us at 400 kHz).
+.define DIV 86
+.cfg div int=DIV
+.cfg shift dir=msb w=11 fill=1 split=1
+.cfg match v=0x40000000            ; MATCH tests the STOP bit (SR[30]) right after pull
+.cfg mmask v=0x40000000
+.init s0=1 s1=1 dout=1             ; bus released from the moment the pins are enabled
+
+cmd:    pull                       ; wait for a command word (bus keeps its state)
+        fclr, jmp !match nostop
+        fset                       ; FLAG = STOP requested
+nostop: jmp !srmsb flags
+start:  release, side 10 [1]       ; SCL low first, SDA released
+        side 11                    ; release SCL
+        wait p1 [1]                ; clock stretching, then START setup time
+        drive, side 01 [1]         ; SDA low while SCL high = (repeated) START
+        side 00                    ; SCL low, SDA held low by the gate
+flags:  out, ldc c0 8              ; drop the START flag bit
+        out                        ; drop the STOP flag bit
+bit:    out, drive, side 10 [2]    ; SDA <- bit while SCL low
+        side 11                    ; release SCL
+        wait p1 [1]                ; wait for SCL high (stretching), high time
+        in, side 10, dec c0, jmp !c0z bit   ; sample SDA, SCL low (9 bits incl. ACK)
+        push                       ; {byte, ack} to the host
+        jmp !flag cmd
+stop:   drive, side 00 [1]         ; SDA low, SCL low
+        side 01                    ; release SCL
+        wait p1 [1]
+        release, side 11 [1]       ; release SDA while SCL high = STOP
+        jmp cmd

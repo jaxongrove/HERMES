@@ -1,4 +1,4 @@
-/* test_v02.c - golden-model experiments for the ISA v0.2 open questions.
+/* test_linecode.c - golden-model experiments for the ISA v0.2 open questions.
  *  1. Flow: waitn, 4-way disp on LUTs, 2-level call/ret.
  *  2. 10 Mbit/s Manchester at 60 MHz: microcode RX with +/-1 clock edge jitter and TX clock offset.
  *  3. USB-LS style NRZI + bit stuffing + CRC16, checked by an independent pin-level decoder. */
@@ -31,10 +31,11 @@ static void test_flow(void) {
   for (int sel = 0; sel < 4; sel++) {
     pe_chip_t c;
     pe_reset(&c);
-    CHECK(pe_load_image(&c, 0, "programs/flow_test.img") == 0, "load flow_test");
+    CHECK(pe_load_image(&c, 0, "build/flow_test.img") == 0, "load flow_test");
     pe_write(&c, PE_A_ENG(0) + CFG_VPSEL, 0x210); /* VP0=ui0, VP1=ui1, VP2=ui2 */
-    pe_write(&c, PE_A_CTRL, 0x11);                /* run + go engine 0 */
     uint8_t ui = (uint8_t)(sel | 4);              /* p2 high: must hold at waitn */
+    for (int i = 0; i < 4; i++) pe_clock(&c, ui, 0); /* let the synchronisers settle first */
+    pe_write(&c, PE_A_CTRL, 0x11);                /* run + go engine 0 */
     for (int i = 0; i < 20; i++) pe_clock(&c, ui, 0);
     CHECK(!rxf_avail(&c, 0), "sel %d: passed 'wait !p2' while p2 high", sel);
     ui = (uint8_t)sel;
@@ -50,7 +51,7 @@ static void test_flow(void) {
 static int manchester_run(int tx_frac_int, int tx_frac, int jitter, unsigned seed) {
   pe_chip_t c;
   pe_reset(&c);
-  if (pe_load_image(&c, 0, "programs/man10_tx.img") || pe_load_image(&c, 1, "programs/man10_rx.img")) return -1;
+  if (pe_load_image(&c, 0, "build/man10_tx.img") || pe_load_image(&c, 1, "build/man10_rx.img")) return -1;
   enum { PRE = 7, PAY = 64 };
   uint8_t frame[PRE + 1 + PAY], got[PAY];
   srand(seed);
@@ -112,8 +113,8 @@ static uint16_t crc16_usb(const uint8_t *d, int n) { /* reference: reflected 0x8
 static void test_usb(const uint8_t *data, int n, const char *name) {
   pe_chip_t c;
   pe_reset(&c);
-  CHECK(pe_load_image(&c, 0, "programs/usbls_tx.img") == 0, "load usbls_tx");
-  CHECK(pe_load_image(&c, 1, "programs/usbls_rx.img") == 0, "load usbls_rx");
+  CHECK(pe_load_image(&c, 0, "build/usbls_tx.img") == 0, "load usbls_tx");
+  CHECK(pe_load_image(&c, 1, "build/usbls_rx.img") == 0, "load usbls_rx");
   pe_write(&c, PE_A_ENG(0) + CFG_R0, (uint32_t)(n * 8 - 2));
   pe_write(&c, PE_A_ENG(1) + CFG_R0, (uint32_t)(n * 8 + 16 - 1));
   pe_write(&c, PE_A_PINCFG + 0, pincfg(0, 0, 0, 1, 0, 1)); /* D+ = DOUT & S1, idle J(1) */
