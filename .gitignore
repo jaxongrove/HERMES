@@ -1,0 +1,4 @@
+build/
+programs/*.img
+__pycache__/
+*.o

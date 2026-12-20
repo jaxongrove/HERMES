@@ -1,0 +1,14 @@
+; SPI controller, mode 0 (CPOL=0, CPHA=0), MSB-first, 8-bit.
+; Tick = half an SCK period. S0 = SCK, S1 = CSn, DOUT = MOSI, VP0 = MISO.
+; One byte per CS assertion (CS frame per byte), full duplex: every TX byte yields an RX byte.
+.define HALF_DIV 4
+.cfg div int=HALF_DIV
+.cfg shift dir=msb w=8
+
+.wrap_target
+idle: pull, ldc c0 7, side 10             ; stalls while TXF empty; CS high, SCK low
+      out, drive, side 00                 ; CS low, first bit on MOSI
+bit:  side 01                             ; SCK rising (target samples MOSI)
+      xfer, side 00, dec c0, jmp !c0z bit ; SCK falling: sample MISO, shift next bit out
+      push, side 10                       ; CS high
+.wrap

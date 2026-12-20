@@ -1,0 +1,21 @@
+; USB low-speed style receiver: NRZI decode + destuff + CRC16 residue check. tick = bit/4.
+; VP0 = D+. Pushes SYNC byte and payload bytes (autopush); sets FLAG if CRC is good.
+.cfg div int=10
+.cfg shift dir=lsb w=8 autopush=1
+.cfg coder mode=nrzi nrzi_t=0 idle=1 stuff=usb n=6
+.cfg crcpoly v=0xA001
+.cfg crcinit v=0xFFFF
+.cfg crccfg width=16 refl=1
+.cfg crcres v=0xB001
+
+start: csync, rld c0
+       wait !p0                           ; first SYNC transition (J->K) = bit start
+       ldc c1 6                           ; tick 1 of bit 0
+sync:  in, dec c1, jmp !c1z sync [3]      ; ticks 2.. : sample at 1/2 bit
+       in [2]                             ; last SYNC bit
+       crcinit
+data:  in, dec c0, jmp !c0z data [3]      ; data + CRC bits (R0+1)
+       jmp !crcok bad
+       fset
+bad:   irq
+done:  jmp done

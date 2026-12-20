@@ -1,0 +1,289 @@
+# HERMES: ISA and architecture spec v0.2 (draft)
+
+Status: **draft v0.2**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document. If the two disagree, that is a bug in one of them. Deferred items live in [`WIP.md`](../WIP.md).
+
+## 1. Chip overview
+
+```
+            +--------------------------- chip (8x4 tiles) ----------------------------+
+ ui_in[7:5] |  Host link (SPI target) --> regs / microcode write / FIFO access       |
+ uo_out[7]  |        |                                                                |
+            |  +-----------+  +-----------+  +-----------+  +-----------+             |
+            |  | Engine 0  |->| Engine 1  |->| Engine 2  |->| Engine 3  |-> (to E0)  |
+            |  | 256x32 uc |  | 256x32 uc |  | 256x32 uc |  | 256x32 uc |  link FIFOs |
+            |  +-----------+  +-----------+  +-----------+  +-----------+             |
+            |        \  DOUT/DOE/S0/S1/FLAG    |         VP0..VP7 inputs              |
+            |         +---------- Pin crossbar (out cfg x15, in select x32) --------+   |
+            +-----------------------------------------------------------------------+
+               uo_out[6:0] (7 out), uio[7:0] (8 bidir), ui_in[7:0] readable by engines
+```
+
+- **4 engines**, each with a private 256 x 32-bit microcode SRAM (IHP SP 256x32 macro).
+- An engine executes **one 32-bit VLIW micro-instruction per tick**. A tick comes from a per-engine fractional clock divider: `tick period = DIV_INT + DIV_FRAC/256` clocks, minimum 1.
+- Every instruction takes exactly `1 + DELAY` ticks, except when it stalls on a `WAIT` or a blocking FIFO op, or replays because of a stuff bit (section 5). Timing is fully deterministic and statically countable.
+
+## 2. Engine architectural state
+
+| State | Width | Notes |
+|---|---|---|
+| `PC` | 8 | Program counter |
+| `STK[2]` | 2 x 8 | Call stack. Overflow wraps, and the oldest entry is lost. |
+| `SR` | 32 | Shift register |
+| `C0`, `C1` | 16 each | Down-counters. `DEC` wraps 0 to 0xFFFF. |
+| `DOUT`, `DOE` | 1 each | Data pin value (after the line coder) and data output enable |
+| `S0`, `S1` | 1 each | Side pins (clock, chip-select, gate, and so on) |
+| `FLAG` | 1 | Visible to neighbouring engines and routable to a pin |
+| `CRC` | 32 | CRC/LFSR state, plus `CRC_EN` |
+| Coder state | | NRZI level, stuff run counter, last bit, Manchester half, `CERR` sticky |
+| `DLY` | 2 | Remaining delay ticks |
+| `VPPREV` | 8 | Input values at the previous tick (for edge conditions) |
+
+### Configuration registers (written by the host while the engine is stopped)
+
+| Reg | Offset | Fields |
+|---|---|---|
+| `DIV` | 0x00 | `[23:8]` INT (0 is treated as 1), `[7:0]` FRAC |
+| `SHIFT` | 0x01 | `[0]` DIR (0 = MSB-first, 1 = LSB-first), `[5:1]` W-1 (word width 1..32), `[6]` FILL, `[8:7]` PLEN (prefix length 0..3), `[11:9]` PVAL (prefix bits, bit0 sent first), `[12]` AUTOPULL, `[13]` AUTOPUSH |
+| `CODER` | 0x02 | `[1:0]` MODE (0 NRZ, 1 NRZI, 2 MAN), `[2]` NRZI_T (data value that causes a transition: 0 for USB), `[3]` IDLE (NRZI line level after `CSYNC`), `[5:4]` STUFF (0 off, 1 "N ones, insert 0" as in USB, 2 "N identical, insert complement" as in CAN), `[9:6]` N, `[10]` INV (invert DOUT) |
+| `CRCPOLY` | 0x03 | Polynomial (normal form without the top bit, or reflected form if REFL) |
+| `CRCINIT` | 0x04 | Initial value |
+| `CRCXOR` | 0x05 | XOR applied when the CRC is loaded into SR (`CRCL`) |
+| `CRCRES` | 0x06 | Residue for the `CRCOK` condition (compared to raw state) |
+| `CRCCFG` | 0x07 | `[5:0]` WIDTH-1, `[6]` REFL (right-shifting LFSR) |
+| `MATCH` | 0x08 | Match value |
+| `MMASK` | 0x09 | Match mask (1 = compare this bit) |
+| `R0`, `R1` | 0x0A, 0x0B | 16-bit counter reload values |
+| `LUT0`, `LUT1` | 0x0C, 0x0D | `[15:0]` truth table, `[20:16]` sel0, `[25:21]` sel1, `[30:26]` sel2. sel3 is in `LUTX`. |
+| `LUTX` | 0x0E | `[4:0]` LUT0 sel3, `[9:5]` LUT1 sel3 |
+| `PCCFG` | 0x0F | `[7:0]` ENTRY, `[15:8]` WRAP_BOTTOM, `[23:16]` WRAP_TOP, `[24]` WRAP_EN |
+| `FIFOCFG` | 0x10 | `[1]` RX_DST (0 host, 1 link: `push` and autopush go to the next engine's TXF). Bit 0 is reserved. The host can always write any TXF. |
+| `VPSEL` | 0x11 | 8 x 4-bit physical input select. VP*k* = `[4k+3:4k]`, where 0..7 = `ui_in[0..7]` and 8..15 = `uio[0..7]`. |
+| `FIFO` | 0x3F | Data port. A write pushes TXF. A read pops RXF. |
+
+LUT truth-table index = `{in3,in2,in1,in0}`. A LUT input selector uses the condition numbering in section 4. Selecting `LUT0` or `LUT1` as a LUT input reads 0.
+
+FIFOs: TXF (into the engine) and RXF (out of the engine) are each **4 entries x 32 bits**. Only the low W bits are meaningful.
+
+## 3. Instruction format
+
+```
+ 31   29 28    24 23        16 15   11 10   8 7    5 4    2 1   0
++-------+--------+------------+-------+------+------+------+-----+
+| FLOW  |  COND  |    IMM     |  PIN  |SHIFT | CTR  | AUX  | DLY |
++-------+--------+------------+-------+------+------+------+-----+
+   3        5          8          5      3      3      3      2
+```
+
+`IMM` is shared by the jump target, `LDI` and `LDC`. The assembler rejects an instruction that needs two different IMM values.
+
+### FLOW
+
+| Code | Mnemonic | Next PC |
+|---|---|---|
+| 0 | (none) | sequential: `PC+1`, or `WRAP_BOTTOM` if `WRAP_EN && PC==WRAP_TOP` |
+| 1 | `jmp T` | `T` |
+| 2 | `jmp COND T` | `T` if cond, else sequential |
+| 3 | `jmp !COND T` | `T` if !cond, else sequential |
+| 4 | `wait COND` | stall until COND holds, then sequential |
+| 5 | `wait !COND` | stall until COND is false, then sequential |
+| 6 | `call T` (COND=0) / `ret` (COND≠0) | push sequential PC then `T` / pop |
+| 7 | reserved | executes as sequential (candidate: hardware loop, see WIP.md) |
+
+FLOW=1 with COND≠0 is **`disp T`**: `PC ← T | {LUT1, LUT0}`, a 4-way dispatch (T must be 4-aligned; the assembler's `.align 4` helps). Unconditional `jmp` and `call` never need a condition, so v0.2 reuses their COND field instead of spending FLOW codes, which freed a code for `wait !COND`. In v0.1 the inverted wait borrowed IMM[0] and could not share an instruction with `ldi` or `ldc`.
+
+### PIN (5 bits: `[4] SE`, `[3] S1`, `[2] S0`, `[1:0] DCTL`)
+
+- `SE=1` sets the side pins `S1`, `S0` to the given values. `SE=0` leaves them unchanged.
+- `DCTL`: 0 = hold, 1 = `drive` (DOE←1), 2 = `release` (DOE←0), 3 = reserved.
+- The PIN field takes effect **every time the instruction issues**, including stalled `WAIT` ticks.
+
+Assembler syntax: `side S1S0` with a 2-bit binary value (for example `side 01`), and `drive` / `release`.
+
+### SHIFT
+
+| Code | Mnemonic | Effect |
+|---|---|---|
+| 0 | | none |
+| 1 | `out` | Shift SR by 1 in the configured direction. The bit shifted out goes through the line coder into DOUT. It updates CRC if enabled. |
+| 2 | `in` | Shift VP0 (through the decoder) into SR (at bit 0 for MSB-first, bit 31 for LSB-first). Updates CRC if enabled. |
+| 3 | `xfer` | `out` and `in` in the same shift (full duplex). The CRC is updated with the **output** bit. |
+| 4 | `pull` | `SR ← justify(TXF.pop)`. Stalls while TXF is empty. |
+| 5 | `push` | `RXF.push(extract(SR))`. Stalls while RXF is full. Resets the autopush bit count. |
+| 6 | `ldi` | `SR ← justify(IMM)` with width 8 and no prefix |
+| 7 | `crcl` | `SR ← justify(CRC ^ CRCXOR)` with width = CRC width and no prefix |
+
+**justify(d)** for width W, prefix length P and prefix value PV:
+
+- MSB-first: `SR[31 : 32-P] = PV` (in send order), `SR[31-P : 32-P-W] = d`, and the remaining bits are FILL.
+- LSB-first: `SR[P-1:0] = PV`, `SR[P+W-1 : P] = d`, and the remaining bits are FILL.
+
+**extract** (used by `push`): MSB-first takes `SR[W-1:0]`. LSB-first takes `SR[31:32-W]` (shifted down).
+
+### CTR
+
+| Code | Mnemonic | | Code | Mnemonic |
+|---|---|---|---|---|
+| 0 | | | 4 | `rld c0` (C0←R0) |
+| 1 | `dec c0` | | 5 | `rld c1` (C1←R1) |
+| 2 | `dec c1` | | 6 | `ldc c0 IMM` |
+| 3 | `dec c0 c1` | | 7 | `ldc c1 IMM` |
+
+### AUX
+
+| Code | Mnemonic | Effect |
+|---|---|---|
+| 0 | | none |
+| 1 | `crcinit` | `CRC ← CRCINIT`, `CRC_EN←1` |
+| 2 | `crcoff` | `CRC_EN←0` (the CRC freezes, for example while sending the CRC itself) |
+| 3 | `csync` | Start of frame: NRZI level ← IDLE, stuff run ← 0, Manchester half ← 1, CERR ← 0, autopush bit count ← 0 |
+| 4 | `fset` | `FLAG←1` |
+| 5 | `fclr` | `FLAG←0` |
+| 6 | `irq` | Set this engine's sticky IRQ status bit (and the host IRQ pin if routed) |
+| 7 | `movm` | `MATCH ← SR` (runtime match value, for example a received address) |
+
+### DLY
+
+0–3 extra ticks after the instruction completes. DOUT, DOE and the side pins hold during delay ticks, except for the Manchester second half (section 5).
+
+## 4. Conditions (COND field, also LUT inputs)
+
+| # | Name | # | Name |
+|---|---|---|---|
+| 0 | `1` (always) | 8 | `crcok` (CRC == CRCRES) |
+| 1 | `lut0` | 9 | `cerr` (coder error, sticky) |
+| 2 | `lut1` | 10 | `flag` (own) |
+| 3 | `c0z` | 11 | `fprev` (flag of engine n-1) |
+| 4 | `c1z` | 12 | `fnext` (flag of engine n+1) |
+| 5 | `match` (`(SR ^ MATCH) & MMASK == 0`) | 13 | `go` (host-set GO bit) |
+| 6 | `txe` (TXF empty) | 14 | `srmsb` (SR[31]) |
+| 7 | `rxf` (RXF full) | 15 | `srlsb` (SR[0]) |
+| 16–23 | `p0`..`p7`: input VP*k* level | 24–31 | `e0`..`e7`: VP*k* changed since the previous tick |
+
+All conditions are evaluated on **state at the start of the tick**. For example, `dec c0, jmp !c0z loop` tests C0 before decrementing, so a loop with `C0 = n` runs n+1 times.
+
+## 5. Execution semantics (one tick)
+
+1. If `DLY > 0`: decrement `DLY`, apply the Manchester half (below), and do nothing else.
+2. Apply the PIN field.
+3. Evaluate `c = COND` (inverted for `wait !`).
+4. **Stall** if (a `wait` is unsatisfied), or (`pull` and TXF empty), or (`push` and RXF full), or (an `out`/`xfer` needs an autopull and TXF is empty). PC is unchanged and no other field takes effect.
+5. **Autopull:** if AUTOPULL is set and SR has no bits left (`OREM == 0`), an `out`/`xfer` first loads `SR ← justify(TXF.pop)` and then shifts in the same tick, so streaming has no gaps. `OREM` is set to W+PLEN by `pull` and autopull, 8 by `ldi`, the CRC width by `crcl`, and 0 when RUN starts.
+6. **Replay** if the coder must insert (TX) or drop (RX) a stuff bit on this `out`/`in`/`xfer`. The coder emits or drops that bit. SR, counters, CRC, AUX and FLOW have no effect, and PC is unchanged, so the same instruction runs again. **DLY still applies**, so the stuff bit lasts as long as a data bit in a one-instruction-per-bit loop.
+7. **Autopush:** if AUTOPUSH is set, after every accepted `in`/`xfer` bit the input count increments. When it reaches W, `extract(SR)` is pushed without stalling. If RXF is full the word is dropped and the sticky `OVF` status bit is set.
+6. Otherwise apply SHIFT, CTR and AUX, compute the next PC, and set `DLY ← DLY field`.
+8. Update `VPPREV ← VP`.
+
+**Line coder, TX** (on each non-replayed output bit *b*):
+
+- NRZ: `DOUT = b ^ INV`.
+- NRZI: if `b == NRZI_T` the level toggles. `DOUT = level ^ INV`.
+- MAN: `DOUT = b ^ INV`, `half ← 0`. On each later tick in MAN mode with no output bit, if `half == 0` then `DOUT ← !DOUT`, `half ← 1`. So `out [1]` with tick = half-bit sends one Manchester bit.
+- Stuffing (checked before emitting *b*). STUFF=1: if the run of consecutive 1s equals N, emit 0 and replay. STUFF=2: if the run of identical bits equals N, emit the complement of the last bit and replay.
+
+**Line coder, RX** (on each `in` sample *s* of VP0):
+
+- NRZ: `b = s`. NRZI: `b = (s != level) ? NRZI_T : !NRZI_T`, then `level ← s`. MAN: `b = s` (Manchester RX is done in microcode, see `programs/man10_rx.hasm`; a hardware sampler is on the WIP list).
+- Destuffing mirrors TX. A bit at run == N is dropped, and the instruction replays. If that bit does not break the run, CERR is set.
+
+**CRC** (when `CRC_EN`, for each non-replayed data bit): normal form uses `fb = b ^ CRC[W-1]`, `CRC = (CRC<<1) & mask`, and `CRC ^= POLY` if fb. Reflected form uses `fb = b ^ CRC[0]`, `CRC >>= 1`, and `CRC ^= POLY` if fb.
+
+## 6. Pin crossbar
+
+There are 15 output pin config registers. Global addresses 0x10–0x16 are `uo_out[0..6]` and 0x17–0x1E are `uio[0..7]`.
+
+| Bits | Field |
+|---|---|
+| `[1:0]` | engine |
+| `[3:2]` | role: 0 DOUT, 1 S0, 2 S1, 3 FLAG |
+| `[4]` | INV (invert value) |
+| `[5]` | GATE: value ← value & S1 of the same engine (for example USB SE0: D+ = DOUT&S1, D- = !DOUT&S1) |
+| `[6]` | OD (uio only): drive low when value=0, hi-Z when value=1 |
+| `[7]` | IDLE: value when the role is DOUT and DOE=0 (push-pull pins) |
+| `[8]` | EN: 0 means the pin is unused (outputs 0 on `uo_out`, hi-Z on `uio`) |
+
+Output enable for `uio` pins: OD mode gives `OE = !value`, or 0 if role DOUT and DOE=0. Otherwise role DOUT gives `OE = DOE`, and the other roles give `OE = 1`.
+
+All inputs pass through a 2-FF synchroniser before reaching any engine. A `uio` pin reads back its own pad value, so open-drain lines see themselves.
+
+## 7. Host link (SPI target, mode 0, MSB-first)
+
+Pins: `ui_in[7]` SCK, `ui_in[6]` CSn, `ui_in[5]` MOSI, `uo_out[7]` MISO. The SCK frequency must be at most clk/8.
+
+Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, then `CSn↑`. The address auto-increments after each word, except for FIFO ports.
+
+- `cmd 0x02` writes. `cmd 0x03` reads, with 8 dummy clocks after the address before the first data word.
+
+| Address | Contents |
+|---|---|
+| 0x0000 | ID (RO) = `0x48524D02` |
+| 0x0001 | CTRL: `[3:0]` RUN, `[7:4]` GO. Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
+| 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky) |
+| 0x0003 | IRQ clear: write 1s. `[3:0]` IRQ, `[19:16]` OVF |
+| 0x0004 | IRQPIN: `[0]` enable, `[4:1]` physical output pin index (0–14) that carries OR(IRQ) |
+| 0x0010–0x001E | Pin output config |
+| 0x0100 * (e+1) + r | Engine *e* config register *r* (section 2) |
+| 0x1000 + 0x100*e + pc | Engine *e* microcode word |
+
+Microcode is written only while that engine is stopped, because its SRAM is single-port.
+
+## 8. Microarchitecture notes (for RTL)
+
+- **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. This path must be checked in the first synthesis run.
+- When the engine is stalled or there is no tick, the SRAM re-reads the current PC.
+- Rough area: about 650 flip-flops per engine, so about 2.5–3K cells, plus a 1.6-tile macro. The 4-engine total is about 20 tile-equivalents.
+
+## 9. Example programs
+
+### UART TX, 8N1 (tick = baud)
+
+Config: LSB-first, W=8, FILL=1, PLEN=1, PVAL=0 (start bit), NRZ. Out pin: DOUT, IDLE=1.
+
+```
+.wrap_target
+idle: pull, ldc c0 8, release              ; stalls while TXF empty; line idles high (=stop bit)
+bit:  out, drive, dec c0, jmp !c0z bit     ; start bit + 8 data bits
+.wrap
+```
+
+### UART RX, 8N1 (tick = 4 x baud)
+
+Config: LSB-first, W=8, NRZ. VP0 = RX pin.
+
+```
+start: wait !p0                    ; start-bit edge (tick t0)
+       ldc c0 7 [1]                ; t0+1..t0+2
+       jmp p0 start                ; t0+3: glitch check
+       nop [1]                     ; t0+4..t0+5
+bit:   in, dec c0, jmp !c0z bit [3] ; samples at t0+6, +10, ... (bit centres)
+       jmp !p0 start               ; stop bit low -> framing error, drop
+       push, jmp start
+```
+
+### SPI controller, mode 0 (tick = SCK/2)
+
+Config: MSB-first, W=8. S0 = SCK, S1 = CSn, DOUT = MOSI, VP0 = MISO.
+
+```
+.wrap_target
+idle: pull, ldc c0 7, side 10               ; stalls while TXF empty; CS high, SCK low
+      out, drive, side 00                   ; CS low, first bit on MOSI
+bit:  side 01                               ; SCK rising
+      xfer, side 00, dec c0, jmp !c0z bit   ; SCK falling: sample MISO, next bit
+      push, side 10
+.wrap
+```
+
+## 10. v0.1 open questions: how they were resolved
+
+Each option was tried on the golden model (`test/model/test_v02.c`). Anything not needed for core functionality is tracked in [`WIP.md`](../WIP.md).
+
+| # | Question | Options tried | Result |
+|---|---|---|---|
+| 1 | `wait !cond` borrowed IMM[0] | (a) keep IMM[0]; (b) spend a COND code; (c) re-use the unused COND field of `jmp`/`call` for `disp`/`ret` | **(c) adopted.** It frees FLOW=5 for `wait !`, so no IMM conflict, and FLOW=7 is spare. Tested: `waitn`, 4-way `disp`, 2-level `call`/`ret`. |
+| 2 | `xfer` + stuffing / CAN arbitration | (a) readback-compare flag on `xfer`; (b) replay semantics as-is | (a) **rejected**. `xfer` samples *before* the new bit reaches the bus, so it can't see arbitration loss. The fix is part of a bigger stuffing-semantics question for multi-instruction bit periods, which moved to WIP (it isn't needed for UART/SPI/I2C). |
+| 3 | Manchester RX in microcode vs hardware | Microcode receiver at 10 Mbit/s, 60 MHz (6 clk/bit), with random edge jitter | Microcode **works with 0–1 clk jitter (50/50 frames)** but **fails at 2 clk (0/50)**, so it has no margin. It also showed that line-rate streaming needs **autopull/autopush (added)**. A hardware edge-locked sampler or a faster clock is on the WIP list for 10BASE-T. |
+| 4 | `FIFOCFG.TX_SRC` unused | remove / implement | **Removed** (bit reserved). |
+| 5 | Call stack depth | keep 2 / grow | **Kept at 2.** Every program so far needs at most 2 levels. Re-evaluate after the I2C target (WIP). |
+| 6 | Full-duplex UART in one engine | two engines / second shift register / time-multiplexing | **Two engines for now** (it works today). A second SR costs about 40 flip-flops per engine; decide after area numbers (WIP). |
+
+Extra fix found while testing: a replayed (stuffed) instruction now honours its delay field, so stuff bits have the right length. Proven by a USB-LS-style NRZI + bit-stuffing + CRC16 loopback that an independent pin-level decoder checks.

@@ -1,0 +1,11 @@
+; UART transmitter, 8N1, LSB-first. Tick = 1 bit time (DIV = clk / baud).
+; Output pin config: role DOUT, IDLE=1 (line idles high while released).
+.define BAUD_DIV 16
+.cfg div int=BAUD_DIV
+.cfg shift dir=lsb w=8 fill=1 plen=1 pval=0      ; prefix = start bit (0)
+.cfg coder mode=nrz
+
+.wrap_target
+idle: pull, ldc c0 8, release                    ; stalls while TXF empty; idle/stop = 1
+bit:  out, drive, dec c0, jmp !c0z bit           ; start bit + 8 data bits
+.wrap

@@ -1,0 +1,27 @@
+; ISA v0.2 flow test: waitn, 4-way disp on LUTs, 2-level call/ret.
+.cfg shift dir=msb w=32                ; ldi puts the byte at SR[31:24]; push returns all 32 bits
+.cfg lut0 tt=0xAAAA sel0=p0      ; lut0 = p0
+.cfg lut1 tt=0xAAAA sel0=p1      ; lut1 = p1
+
+start: wait go
+       wait !p2
+       disp table
+.align 4
+table: jmp h0
+       jmp h1
+       jmp h2
+       jmp h3
+h0:    ldi 0xA0
+       jmp fin
+h1:    ldi 0xA1
+       jmp fin
+h2:    ldi 0xA2
+       jmp fin
+h3:    call sub1
+fin:   push
+       irq
+done:  jmp done
+sub1:  call sub2
+       ret
+sub2:  ldi 0xA3
+       ret

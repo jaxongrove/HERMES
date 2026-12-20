@@ -1,0 +1,14 @@
+; 10 Mbit/s Manchester receiver in microcode. tick = clk (60 MHz) = 6 ticks per bit.
+; Locks on the 1010... preamble (only mid-bit edges), hunts for SFD 0xD5, then autopushes
+; R0 payload bits as bytes (the loop test follows the decrement). VP0 = line.
+.cfg div int=1
+.cfg shift dir=lsb w=8 autopush=1
+.cfg match v=0xD5000000
+.cfg mmask v=0xFF000000
+
+hunt: wait e0, in [3]                   ; mid-bit edge at t: sample, then blind until t+4
+      csync, rld c0, jmp !match hunt    ; t+4 (csync keeps the byte counter aligned)
+data: wait e0, in, dec c0 [3]           ; from t+5: next mid-bit edge expected at t+6 +/- 1
+      jmp !c0z data
+      irq
+end:  jmp end

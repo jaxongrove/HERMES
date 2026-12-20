@@ -1,0 +1,11 @@
+; 10 Mbit/s Manchester transmitter (IEEE 802.3 polarity: 1 = low->high).
+; clk = 60 MHz, tick = half-bit = 3 clk. Streams R0+1 bits from the TX FIFO with autopull.
+; Output pin: DOUT, IDLE=0.
+.cfg div int=3
+.cfg shift dir=lsb w=8 autopull=1
+.cfg coder mode=man inv=1
+
+start: wait go, rld c0
+bit:   out, drive, dec c0, jmp !c0z bit [1]   ; one bit = 2 ticks; the coder flips mid-bit
+       release, irq
+done:  jmp done

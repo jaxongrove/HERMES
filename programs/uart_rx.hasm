@@ -1,0 +1,14 @@
+; UART receiver, 8N1, LSB-first. Tick = 4 x baud. VP0 = RX pin.
+; Bytes with a bad stop bit are dropped and raise IRQ.
+.define TICK_DIV 4
+.cfg div int=TICK_DIV
+.cfg shift dir=lsb w=8
+
+start: wait !p0                       ; start edge seen (tick t0)
+       ldc c0 7 [1]                   ; t0+1..t0+2
+       jmp p0 start                   ; t0+3: line high again -> glitch
+       nop [1]                        ; t0+4..t0+5
+bit:   in, dec c0, jmp !c0z bit [3]   ; samples at t0+6, t0+10, ... (bit centres)
+       jmp p0 good                    ; stop bit
+       irq, jmp start                 ; framing error
+good:  push, jmp start

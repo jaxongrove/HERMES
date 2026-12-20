@@ -1,0 +1,24 @@
+; USB low-speed style packet transmitter: NRZI + bit stuffing (6 ones) + CRC16, 1.5 Mbit/s.
+; clk 60 MHz, tick = bit/4 = 10 clk. Sends SYNC + R0+2 data bits from the FIFO, then CRC16.
+; Last data bit is unrolled so the CRC load fits in its 4th tick with no gap on the line.
+; D+ = DOUT & S1, D- = !DOUT & S1 (S1 = 0 gives SE0 for end-of-packet).
+.cfg div int=10
+.cfg shift dir=lsb w=8 autopull=1
+.cfg coder mode=nrzi nrzi_t=0 idle=1 stuff=usb n=6
+.cfg crcpoly v=0xA001
+.cfg crcinit v=0xFFFF
+.cfg crcxor v=0xFFFF
+.cfg crccfg width=16 refl=1
+
+start: wait go, rld c0, csync, side 10
+       ldc c1 6 [2]                       ; SYNC: 7 bits (KJKJKJK) through the loop...
+sync:  out, drive, dec c1, jmp !c1z sync [3]
+       out, crcinit [3]                   ; ...last SYNC bit; CRC starts after it
+data:  out, dec c0, jmp !c0z data [3]
+       out [2]                            ; last data bit (unrolled)
+       crcl, crcoff, ldc c1 15            ; 4th tick of the last bit: load ~CRC
+crc:   out, dec c1, jmp !c1z crc [3]
+       side 00 [3]                        ; SE0
+       nop [3]                            ; SE0 (2 bit times)
+       release, side 10, irq [3]          ; J
+done:  jmp done
