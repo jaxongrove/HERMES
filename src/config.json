@@ -90,6 +90,8 @@
   "GRT_ALLOW_CONGESTION": 1,
   "//": "Jumper insertion in repair_antennas left guides disconnected (DRT-0218 on net389); use diodes only.",
   "GRT_ANTENNA_REPAIR_DIODE_ONLY": true,
+  "//": "The DRT-0218 nets are the ones that got diodes in the second repair pass; stop after one pass.",
+  "GRT_ANTENNA_REPAIR_ITERS": 1,
   "//": "Global-routing capacity derating (default 0.3). Run 2 at 0.1 cleared the estimate; detailed routing decides.",
   "GRT_ADJUSTMENT": 0.2,
   "IO_PIN_H_LENGTH": 2,
