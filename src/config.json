@@ -1,6 +1,6 @@
 {
   "//": "PDN stripes matched to the SRAM's Metal4 power columns (44.96 = 4 x 11.24 um column pitch).",
-  "PL_TARGET_DENSITY_PCT": 50,
+  "PL_TARGET_DENSITY_PCT": 45,
   "CLOCK_PERIOD": 16.667,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
@@ -85,7 +85,7 @@
   "RIGHT_MARGIN_MULT": 6,
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
-  "GRT_ADJUSTMENT": 0.05,
+  "GRT_ADJUSTMENT": 0.2,
   "IO_PIN_H_LENGTH": 2,
   "IO_PIN_V_LENGTH": 2,
   "PDN_VPITCH": 44.96,
@@ -96,5 +96,6 @@
   "PDN_MULTILAYER": 0,
   "MAGIC_DEF_LABELS": 0,
   "MAGIC_WRITE_LEF_PINONLY": 1,
-  "RT_MIN_LAYER": "Metal1"
+  "RT_MIN_LAYER": "Metal1",
+  "DRT_ANTENNA_REPAIR_ITERS": 0
 }
