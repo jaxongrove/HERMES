@@ -9,6 +9,6 @@ jobs:
         uses: actions/checkout@v7
       - name: Install tools
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y verilator iverilog build-essential python3
+        run: sudo apt-get update && sudo apt-get install -y verilator iverilog yosys build-essential python3
       - name: make test
         run: make -j4 test
