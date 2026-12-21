@@ -16,11 +16,12 @@ module tb ();
   reg ena;
   reg [7:0] ui_in;
   reg [7:0] uio_in;
-  reg loopback;   // 1: ui_in[0] follows uo_out[0] (UART loopback), as a wire on the board would
+  reg loopback;        // 1: ui_in[0] follows uo_out[loop_src] (UART loopback), as a wire on the board would
+  reg [2:0] loop_src;  // which uo_out pin is wired back (0..6)
   wire [7:0] uo_out;
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
-  wire [7:0] ui_pins = loopback ? {ui_in[7:1], uo_out[0]} : ui_in;
+  wire [7:0] ui_pins = loopback ? {ui_in[7:1], uo_out[loop_src]} : ui_in;
 
   tt_um_hermes user_project (
       .ui_in  (ui_pins),

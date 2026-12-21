@@ -1,5 +1,6 @@
 # HERMES: golden model, RTL and their testbenches.  `make test` from the repo root.
 #   make test-model   C golden model testbenches + assembler tests
+#   make formal       k-induction proofs of the FIFO and host-link properties (Yosys SAT)
 #   make test-rtl     RTL lint, every model testbench re-run in lockstep (model vs Verilated RTL),
 #                     random-program fuzzing, and the pin-level Tiny Tapeout test (Icarus)
 CC ?= gcc
@@ -12,7 +13,7 @@ MODEL := model/hermes_model.c model/hermes_model.h model/hermes_isa.h
 
 all: test
 
-test: test-model test-rtl
+test: test-model test-rtl formal
 	@echo "*** ALL TESTBENCHES PASS (model + RTL) ***"
 
 $(BUILD)/%.img: programs/%.hasm tools/asm/hasm.py | $(BUILD)
@@ -126,4 +127,7 @@ sta: $(SB)/tt_um_hermes_t.v synth/sta.tcl synth/sta_report.tcl synth/sta_buffer.
 gl-test: $(IMGS) $(SB)/tb_gl
 	vvp -n $(SB)/tb_gl | tee $(SB)/tb_gl.log; grep -q "TB_TT PASS" $(SB)/tb_gl.log
 
-.PHONY: all test test-model test-rtl rtl-lint synth gl-test sta clean
+formal: src/hermes_fifo.v src/hermes_hostlink.v formal/run.sh
+	sh formal/run.sh
+
+.PHONY: formal all test test-model test-rtl rtl-lint synth gl-test sta clean

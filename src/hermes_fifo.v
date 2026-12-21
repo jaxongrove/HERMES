@@ -31,4 +31,37 @@ module hermes_fifo (
     end
   end
   always @(posedge clk) if (n != 3'd4) mem[wr] <= din;
+`ifdef FORMAL
+  // Formal properties (formal/run.sh; Yosys `sat -tempinduct`). A reference queue tracks what
+  // the FIFO must hold; proved for every input sequence after reset.
+  reg [31:0] f_ref0 = 0, f_ref1 = 0, f_ref2 = 0, f_ref3 = 0;   // f_ref0 = oldest
+  reg [2:0]  f_n = 0;
+  reg        f_past_rst = 1'b0;
+  wire f_pop  = pop && f_n != 0;
+  wire f_push = push && f_n != 4;
+  wire [2:0] f_mid = f_n - {2'd0, f_pop};
+  always @(posedge clk) begin
+    f_past_rst <= rst_n;
+    if (!rst_n) f_n <= 0;
+    else begin
+      if (f_pop) begin f_ref0 <= f_ref1; f_ref1 <= f_ref2; f_ref2 <= f_ref3; end
+      if (f_push) begin
+        if (f_mid == 0) f_ref0 <= din;
+        if (f_mid == 1) f_ref1 <= din;
+        if (f_mid == 2) f_ref2 <= din;
+        if (f_mid == 3) f_ref3 <= din;
+      end
+      f_n <= f_mid + {2'd0, f_push};
+    end
+  end
+  always @* if (rst_n && f_past_rst) begin
+    assert (n <= 3'd4);                                  // never over-full
+    assert (n == f_n);                                   // count is exact
+    assert (head == (f_n == 0 ? 32'd0 : f_ref0));        // head = oldest word, 0 when empty
+    assert (f_n < 1 || mem[rd] == f_ref0);               // every valid entry, in order
+    assert (f_n < 2 || mem[rd + 2'd1] == f_ref1);
+    assert (f_n < 3 || mem[rd + 2'd2] == f_ref2);
+    assert (f_n < 4 || mem[rd + 2'd3] == f_ref3);
+  end
+`endif
 endmodule

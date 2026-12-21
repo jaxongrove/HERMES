@@ -24,7 +24,7 @@ module hermes_hostlink (
   reg [7:0]  cmd;
   reg [15:0] addr;
 
-  wire       is_fifo = (addr[15:12] == 4'h0) && (addr[11:8] >= 4'h1) && (addr[11:8] <= 4'h4) &&
+  wire       is_fifo = (addr[15:12] == 4'h0) && (addr[11:8] >= 4'h1) && (addr[11:8] <= 4'h3) &&
                        (addr[7:0] == 8'h3f);
   wire       active  = !csn && !prev_cs;
   wire       rise    = active && !prev_sck && sck;
@@ -69,4 +69,17 @@ module hermes_hostlink (
       prev_cs  <= csn;
     end
   end
+`ifdef FORMAL
+  // Formal properties (formal/run.sh): bounded frame counter, no write and pop together, bus
+  // strobes only inside a frame, and a write strobe only for the write command.
+  reg f_past_rst = 1'b0;
+  always @(posedge clk) f_past_rst <= rst_n;
+  always @* if (rst_n && f_past_rst) begin
+    assert (nbits <= 7'd95);
+    assert (!(bus_we && bus_pop));
+    assert (!(bus_we || bus_pop) || (!csn && !prev_cs));
+    assert (!bus_we || cmd == 8'h02);
+    assert (!bus_pop || (cmd == 8'h03 && is_fifo));
+  end
+`endif
 endmodule

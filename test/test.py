@@ -124,6 +124,7 @@ async def start(dut):
     dut.ui_in.value = 0x40   # CSn high
     dut.uio_in.value = 0xFF  # pull-ups
     dut.loopback.value = 0
+    dut.loop_src.value = 0
     dut.rst_n.value = 0
     # The SRAM macros power up with random contents, like silicon: unloaded words must never matter.
     random.seed(7)
@@ -218,3 +219,69 @@ async def test_irq_pin(dut):
     await host.write(0x0003, 0x4)            # clear its IRQ
     await ClockCycles(dut.clk, 4)
     assert bit(dut.uo_out, 1) == 0, "IRQ cleared through IRQCLR"
+
+
+# ---------------- constrained-random tests ----------------
+CFG_MASK = [0x00FFFFFF, 0x00007FFF, 0x000007FF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+            0xFFFFFFFF, 0x0000005F, 0xFFFFFFFF, 0xFFFFFFFF, 0x0000FFFF, 0x0000FFFF,
+            0x7FFFFFFF, 0x7FFFFFFF, 0x000003FF, 0x0FFFFFFF, 0x00000002, 0xFFFFFFFF]  # pe_cfg_mask[]
+NENG = 3
+
+
+@cocotb.test()
+async def test_random_registers(dut):
+    """Random values into every engine config register and pin config (single and burst writes),
+    random writes into the absent engine 3, then read everything back over SPI."""
+    host = await start(dut)
+    rng = random.Random(1234)
+    shadow = {}
+    for e in range(NENG):
+        vals = [rng.getrandbits(32) for _ in CFG_MASK]
+        if rng.random() < 0.5:
+            await host.write(0x100 * (e + 1), *vals)            # burst, auto-increment
+        else:
+            for r, v in enumerate(vals):
+                await host.write(0x100 * (e + 1) + r, v)
+        for r, v in enumerate(vals):
+            shadow[(e, r)] = v & CFG_MASK[r]
+    pins = [rng.getrandbits(32) for _ in range(15)]
+    await host.write(0x0010, *pins)
+    for _ in range(4):
+        await host.write(0x0400 + rng.randrange(18), rng.getrandbits(32))   # engine 3: ignored
+    for e in range(NENG):
+        got = await host.read(0x100 * (e + 1), len(CFG_MASK))
+        want = [shadow[(e, r)] for r in range(len(CFG_MASK))]
+        assert got == want, f"E{e} config read back {got}, want {want}"
+    assert await host.read(0x0010, 15) == [p & 0x1FF for p in pins], "pin config burst read back"
+    assert await host.read(0x0400 + 8) == 0, "engine 3 config space reads 0"
+    await host.write(0x0001, 0xFF)
+    assert await host.read(0x0001) == 0x77, "CTRL keeps only engines 0-2"
+
+
+@cocotb.test()
+async def test_random_uart(dut):
+    """Constrained random: engine pair, baud divisor (RX oversamples 4x), output pin, data."""
+    rng = random.Random(99)
+    tx_img, rx_img = assemble("uart_tx"), assemble("uart_rx")
+    for scenario in range(3):
+        host = await start(dut)
+        tx = rng.randrange(NENG)
+        rx = (tx + rng.randrange(1, NENG)) % NENG
+        rdiv = rng.randint(2, 6)
+        tdiv = 4 * rdiv
+        pin = rng.randrange(7)
+        data = [rng.getrandbits(8) for _ in range(rng.randint(2, 5))]
+        dut._log.info(f"scenario {scenario}: E{tx}->E{rx} bit {tdiv} clk, uo_out[{pin}], {len(data)} bytes")
+        await host.load(tx, tx_img)
+        await host.load(rx, rx_img)
+        await host.write(0x100 * (tx + 1) + 0, tdiv << 8)     # DIV
+        await host.write(0x100 * (rx + 1) + 0, rdiv << 8)
+        await host.write(0x0010 + pin, 0x180 | tx)            # uo_out[pin] = E<tx> DOUT, idle high
+        dut.loop_src.value = pin                              # wire uo_out[pin] -> ui_in[0] (RX VP0)
+        dut.loopback.value = 1
+        await host.write(0x0001, (1 << tx) | (1 << rx))
+        await host.write(0x100 * (tx + 1) + 0x3F, *data)
+        await ClockCycles(dut.clk, tdiv * 10 * (len(data) + 2))
+        got = await host.read(0x100 * (rx + 1) + 0x3F, len(data)) if len(data) > 1 else [await host.read(0x100 * (rx + 1) + 0x3F)]
+        assert got == data, f"scenario {scenario}: received {got}, sent {data}"
+

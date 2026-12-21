@@ -15,6 +15,7 @@ The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_i
 | Protocol | `test/model/test_linecode.c` | Flow ops (`wait !`, `disp`, `call`/`ret`); 10 Mbit/s Manchester at 60 MHz with edge jitter (requirement plus margin probes); USB-LS line layer (NRZI + stuffing + CRC16) checked bit-for-bit by an independent decoder, plus EOP timing | Independent decoders |
 | Protocol | `test/model/test_i2c.c` | **I2C controller** vs an independent EEPROM model at 100 kHz, 400 kHz, and with clock stretching (write + random read with repeated START); **I2C target** vs an independent bit-banged controller (address filter, writes, reads, stretching while TX is empty); **controller ↔ target on the same chip**. A bus monitor decodes every transfer and flags START/STOP inside a byte. | Wired-AND open-drain bus with pull-ups |
 | System | `test/model/test_system.c` | **SPI target** vs a C controller (multi-byte frames, abort mid-byte, empty TX → 0xFF, MISO release); **boot over the host link only** (load images, configure pins, stream data, read results through SPI); **UART→SPI protocol bridge** through a link FIFO with no host in the data path; **all 3 engines at once** (UART TX looped into UART RX + SPI target) | Device models attached per clock |
+| Constrained random | `test/model/test_random.c` | Seeded scenarios with every parameter drawn inside legal ranges: **UART** (random TX/RX engines, baud divisor, output pin on `uo` or `uio`, loopback path, data, host polling gaps), **SPI controller** (random engine, SCK half period, all four pins, data; reference target checks MOSI bytes, SCK period and MISO replies), **link chain** E0→E1→E2 (random fractional tick rates and host timing, order checked), **host link** (random register/pin traffic over SPI, single and burst, plus writes to the absent engine 3, read back against a shadow map). `make test` runs 12 scenarios each; `build/test_random N SEED` runs more (1000 each pass) | Independent reference decoders; re-runs in lockstep on the RTL |
 
 ## Testbench quality: mutation testing
 
@@ -28,8 +29,25 @@ The C golden model (`model/hermes_model.c`) is the executable form of [`hermes_i
 | Lockstep | `test/rtl/lockstep.cpp` | **Every model testbench above re-runs against the RTL** (`build/rtl/ls_*`). Each `pe_reset`/`pe_write`/`pe_read`/`pe_clock` drives both the model and the Verilated `hermes_core`. After every clock and bus op it compares the pins (`uo_out`, `uio_out`, `uio_oe`), every bus read value, and the full architectural state: all 18 config registers per engine, PC, call stack, SR, counters, pins, FLAG, CRC, coder state, DLY, OREM, input count, OVF, IRQ, divider accumulator, both FIFOs (level and contents), the instruction register (`uc[pc]`), synchronisers, host-link state and global registers. Tests that poke model state directly (unit tests, the 512×32 crossbar sweep) have the poke mirrored into the RTL registers; a poke the harness cannot mirror aborts the run. | Verilator, `--public-flat-rw` |
 | Fuzz | `test/rtl/fuzz.c` | Random chip setups (random microcode biased to live code, random config, crossbar, IRQ pin, DIV with fractions) with random pin stimulus and random bus traffic during execution: FIFO writes and reads, config/CTRL/IRQCLR/PINCFG writes while running, microcode writes; ui_in[7:5] carry random host-link traffic so random SPI frames hit the bus through the real host link. `make test` runs 400 seeds × 5000 clocks (2M clocks); a 2000 × 5000 run (10M clocks, 13.7M engine ticks, 130k stuff-bit replays) also shows 0 mismatches. | Lockstep harness |
 | Pin level | `test/rtl/tb_tt.v` | `tt_um_hermes` driven only through its pins, with no model: an SPI host boots the chip from `build/*.img`, reads ID, writes/reads PINCFG and CTRL, streams bytes into E0's TX FIFO (burst write), decodes UART TX on `uo_out[0]` with its own decoder, reads the looped-back bytes from E1's RX FIFO (burst read), and checks the IRQ pin and IRQCLR. Also passes with the real IHP SRAM behavioural model (`-DIHP_SRAM`). | Icarus Verilog 12 |
-| cocotb (TT) | `test/test.py` | The Tiny Tapeout test, run by TT's GitHub Actions on the RTL and on the hardened gate-level netlist: SPI boot, ID, PINCFG, UART loopback with its own decoder, IRQ pin. SRAMs start with random contents | cocotb 2.1 + Icarus |
+| cocotb (TT) | `test/test.py` | The Tiny Tapeout test, run by TT's GitHub Actions on the RTL and on the hardened gate-level netlist: SPI boot, ID, PINCFG, UART loopback with its own decoder, IRQ pin, **random register read/write** (all config registers of all engines, single and burst, absent engine 3), **constrained-random UART** (random engine pair, divisor, output pin, data). SRAMs start with random contents | cocotb 2.1 + Icarus |
 | Gate level | `make gl-test` | The same `tb_tt.v` on the Yosys netlist mapped to IHP SG13CMOS5L cells, simulated with the PDK's cell and SRAM models, with the SRAMs powered up to random contents | Yosys 0.33 + Icarus |
+
+## Formal
+
+`make formal` (part of `make test`) proves properties with Yosys' built-in SAT solver by k-induction, for every input sequence after reset (no simulation, no external tools). The properties sit in the RTL under `ifdef FORMAL`:
+
+| Block | Properties proved |
+|---|---|
+| `hermes_fifo` | Count never above 4 and always exact; head is the oldest word (0 when empty); every valid entry holds the right word in order, checked against a reference queue (no loss, duplication or reordering) |
+| `hermes_hostlink` | Frame bit counter stays ≤ 95; never a write and a pop together; bus strobes only inside a frame (CSn low); a write only for command 0x02; a pop only for command 0x03 on a FIFO port |
+
+Each property was checked for sensitivity: removing the FIFO's full check, or the zero head when empty, makes the proof fail.
+
+## Bugs found by the new random tests
+
+| Date | Found by | Bug | Fix |
+|---|---|---|---|
+| 2026-12-21 | `test_random.c` host-link scenario in lockstep | After the 3-engine change the RTL host link still treated 0x043F (engine 3's former FIFO port) as a FIFO, so a burst there did not auto-increment the address; the model did. No effect on real registers, but a spec mismatch | `hermes_hostlink.v` FIFO range 1–3; new RTL mutant `hl_fifo_range` |
 
 ### RTL testbench quality: mutation testing
 
