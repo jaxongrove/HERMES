@@ -377,11 +377,11 @@ static void test_conditions(void) {
   C.go = 0;
   CHECK(eval_cond(CD_GO, 0) == 0, "go clear");
   /* neighbour flags */
-  C.e[1].flag = 1; C.e[3].flag = 0;
+  C.e[1].flag = 1; C.e[2].flag = 0;
   CHECK(eval_cond(CD_FNEXT, 0) == 1 && eval_cond(CD_FPREV, 0) == 0, "fnext/fprev");
-  C.e[1].flag = 0; C.e[3].flag = 1;
+  C.e[1].flag = 0; C.e[2].flag = 1;
   CHECK(eval_cond(CD_FNEXT, 0) == 0 && eval_cond(CD_FPREV, 0) == 1, "fnext/fprev swapped");
-  C.e[3].flag = 0;
+  C.e[2].flag = 0;
   /* match / srmsb / srlsb / counters / crcok / cerr: set state right after start */
   struct { int cond; } st[] = {{CD_MATCH}};
   (void)st;

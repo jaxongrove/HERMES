@@ -1,4 +1,4 @@
-// hermes_engine.v - one HERMES VLIW protocol engine (docs/hermes_isa.md v0.3).
+// hermes_engine.v - one HERMES VLIW protocol engine (docs/hermes_isa.md v0.4).
 // Mirrors engine_tick() in model/hermes_model.c; the lockstep harness checks them cycle by cycle.
 `default_nettype none
 module hermes_engine (

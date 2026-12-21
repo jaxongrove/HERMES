@@ -410,7 +410,7 @@ static void compute_outputs(pe_chip_t *c) {
   uint8_t uo = 0, uio = 0, oe = 0;
   for (int p = 0; p < PE_NUM_OUTPINS; p++) {
     uint32_t cfg = c->pincfg[p];
-    if (!((cfg >> 8) & 1)) continue;
+    if (!((cfg >> 8) & 1) || (cfg & 3) >= PE_NUM_ENGINES) continue; /* ENG 3: no engine, pin unused */
     const pe_engine_t *E = &c->e[cfg & 3];
     int role = (cfg >> 2) & 3;
     int released = (role == 0 && !E->doe);
@@ -488,11 +488,11 @@ void pe_clock(pe_chip_t *c, uint8_t ui_in, uint8_t uio_ext) {
 
 void pe_write(pe_chip_t *c, uint16_t addr, uint32_t data) {
   if (addr == PE_A_CTRL) {
-    uint8_t newrun = data & 0xf;
+    uint8_t newrun = data & PE_ENG_MASK;
     for (int i = 0; i < PE_NUM_ENGINES; i++)
       if (((newrun >> i) & 1) && !((c->run >> i) & 1)) engine_init_run(&c->e[i]);
     c->run = newrun;
-    c->go = (data >> 4) & 0xf;
+    c->go = (data >> 4) & PE_ENG_MASK;
   } else if (addr == PE_A_IRQCLR) {
     for (int i = 0; i < PE_NUM_ENGINES; i++) { if ((data >> i) & 1) c->e[i].irq = 0; if ((data >> (16 + i)) & 1) c->e[i].ovf = 0; }
   } else if (addr == PE_A_IRQPIN) {

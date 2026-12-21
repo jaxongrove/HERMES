@@ -4,9 +4,9 @@
 
 > *Hermes: quick-witted trickster, messenger of the gods, negotiator.* The chip moves bits at high frequency, adapts to whatever protocol it's given, and negotiates between them.
 
-HERMES has no UART block, SPI block or I2C block. It has **four small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
+HERMES has no UART block, SPI block or I2C block. It has **three small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** ISA v0.3.1. The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`src/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13CMOS5L netlist. All pass. Mutation testing: 22/22 model bugs and 35/35 RTL bugs caught. First synthesis: ~650k µm² including the 4 SRAM macros, and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.4 (3 engines; the 4-engine v0.3.1 design did not route on the 8x4 CMOS5L tile). The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`src/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13CMOS5L netlist. All pass. Mutation testing: 22/22 model bugs and 35/35 RTL bugs caught. Synthesis: ~495k µm² including the 3 SRAM macros (345k µm² of cells), and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
 
 ---
 
@@ -28,11 +28,11 @@ Every instruction takes exactly `1 + delay` ticks unless it waits, so protocol t
 ```
  RP2350 host ──SPI──► host link ──► config regs, microcode, FIFOs
                                    │
-     ┌───────────┐  ┌───────────┐  ┌───────────┐  ┌───────────┐
-     │ Engine 0  │─►│ Engine 1  │─►│ Engine 2  │─►│ Engine 3  │─► (ring)
-     │ 256x32 µc │  │ 256x32 µc │  │ 256x32 µc │  │ 256x32 µc │   link FIFOs
-     └─────┬─────┘  └─────┬─────┘  └─────┬─────┘  └─────┬─────┘
-           └────── pin crossbar (any engine signal → any pin) ─────┘
+     ┌───────────┐    ┌───────────┐    ┌───────────┐
+     │ Engine 0  │───►│ Engine 1  │───►│ Engine 2  │───► (ring to E0)
+     │ 256x32 µc │    │ 256x32 µc │    │ 256x32 µc │     link FIFOs
+     └─────┬─────┘    └─────┬─────┘    └─────┬─────┘
+           └──── pin crossbar (any engine signal → any pin) ────┘
                  uo_out[6:0] · uio[7:0] (open-drain capable) · ui_in[7:0]
 ```
 
@@ -63,6 +63,7 @@ Every ✅ below passes on the golden model **and** on the RTL in lockstep (same 
 | Protocol bridging (e.g. UART → SPI) through engine link FIFOs | ✅ no host in the data path |
 | 10 Mbit/s Manchester (10BASE-T line coding) TX + microcode RX | ✅ on model at 60 MHz with ≤1 clk jitter. Margin work in [WIP W5](WIP.md) |
 | USB low-speed line layer (NRZI + bit stuffing + CRC16) | ✅ TX/RX loopback on model, checked by an independent decoder |
+| Up to 3 protocols at once (e.g. full-duplex UART on 2 engines + one SPI/I2C engine) | ✅ concurrent system test |
 | SPI modes 1–3 | 🔜 (same engine, different instruction order) |
 | 1-Wire, WS2812, I2S, JTAG/SWD, PS/2, DMX512, LIN | planned |
 | CAN 2.0 | planned (needs [WIP W1/W2](WIP.md)) |
@@ -76,7 +77,7 @@ Every ✅ below passes on the golden model **and** on the RTL in lockstep (same 
 | [`WIP.md`](WIP.md) | Deferred work items, reviewed at every milestone |
 | `model/` | C cycle-accurate golden model (`hermes_model.c`) |
 | [`src/`](src/) | Verilog RTL: `tt_um_hermes.v` (Tiny Tapeout top), `hermes_core.v` (registers, crossbar, link ring), `hermes_engine.v`, `hermes_hostlink.v`, `hermes_fifo.v`, `hermes_sram.v` (IHP `RM_IHPSG13_1P_256x32` macro or behavioural model) |
-| [`info.yaml`](info.yaml), [`src/config.json`](src/config.json) | Tiny Tapeout project info (8x4 tiles, 60 MHz) and the LibreLane config: 4 SRAM macros placed, PDN stripes on the macros' power columns |
+| [`info.yaml`](info.yaml), [`src/config.json`](src/config.json) | Tiny Tapeout project info (8x4 tiles, 60 MHz) and the LibreLane config: 3 SRAM macros placed, PDN stripes on the macros' power columns |
 | `librelane_plugin_sram_pdn.py`, `odb_stripes.py`, `src/pdn_cfg.tcl`, `src/sram_bb.v` | SRAM power hookup step and macro black box, from TinyTapeout/ttihp-cmos5l-sram-example (Apache-2.0) |
 | `test/test.py`, `test/tb.v`, `test/Makefile` | cocotb pin-level test that TT's GitHub Actions run on the RTL and on the hardened gate-level netlist |
 | `test/rtl/` | RTL verification: `lockstep.cpp` (model vs RTL every clock), `fuzz.c` (random programs), `tb_tt.v` (pin-level, Icarus and gate-level) |
@@ -126,7 +127,7 @@ The `.img` file is plain text with one register write per line: `cfg RR VVVVVVVV
 
 ## Layout (Tiny Tapeout flow)
 
-The repository follows the [TT IHP template](https://github.com/TinyTapeout/ttihp-verilog-template): every push runs the `gds` workflow (LibreLane hardening on `ihp-sg13cmos5l`, then TT precheck, gate-level cocotb test and the GDS viewer), `test` (cocotb on the RTL), `docs` (datasheet from [`docs/info.md`](docs/info.md)) and `hermes` (`make test`). Floorplan v1: the 1724 × 710 µm die with E0/E3's SRAMs in the bottom corners and E1/E2's along the top edge, right of the I/O pins; logic routes on Metal2–Metal4.
+The repository follows the [TT IHP template](https://github.com/TinyTapeout/ttihp-verilog-template): every push runs the `gds` workflow (LibreLane hardening on `ihp-sg13cmos5l`, then TT precheck, gate-level cocotb test and the GDS viewer), `test` (cocotb on the RTL), `docs` (datasheet from [`docs/info.md`](docs/info.md)) and `hermes` (`make test`). Floorplan v2: the 1724 × 710 µm die with the three SRAMs along the bottom edge (pins facing up, ~210 µm channels between them) and the logic above; signals route on Metal2–Metal4 only. With 4 engines the first two runs placed fine but overflowed routing (Metal3 at 99–132% of capacity), which is why v0.4 has 3 engines ([WIP W22](WIP.md)).
 
 ## Roadmap
 
@@ -138,7 +139,8 @@ Deadline: **18 Jan 2027, 23:59 AoE**.
 | Dec 20 | ✅ Golden model complete (host link, split duplex, init pins), unit/chip/protocol/system testbenches, I2C + SPI target |
 | Dec 20 | ✅ Full RTL (engines, host link, crossbar, TT top), Verilator lockstep vs the model, fuzzing, pin-level and gate-level tests, first Yosys area |
 | Dec 20 | ✅ TT template layout, SRAM macro config, cocotb test, CMOS5L synthesis/STA |
-| Dec 22–28 | First TT hardening runs with the SRAM macros: timing at 60 MHz and routability ([WIP W18/W19/W22](WIP.md)) |
+| Dec 21 | ✅ Hardening runs 1–2 (4 engines) placed but did not route; ISA v0.4 cuts to 3 engines |
+| Dec 22–28 | Route the 3-engine design on the 8x4 tile: timing at 60 MHz, LVS, precheck ([WIP W18/W19/W22](WIP.md)) |
 | Dec 29–Jan 4 | Area/timing fixes from hardening. More protocols (SPI modes 1–3, 1-Wire, WS2812) |
 | Jan 5–11 | Stretch protocols, random and formal tests, timing closure at ≥60 MHz |
 | Jan 12–18 | RTL freeze (Jan 13), gate-level sim, precheck, write-up |

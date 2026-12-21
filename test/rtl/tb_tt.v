@@ -37,7 +37,6 @@ module tb_tt;
       dut.\u_core.eng[0].u_e.u_uc.u_mem .i_SRAM_1P_behavioral_bm_bist.memory[m] = $random;
       dut.\u_core.eng[1].u_e.u_uc.u_mem .i_SRAM_1P_behavioral_bm_bist.memory[m] = $random;
       dut.\u_core.eng[2].u_e.u_uc.u_mem .i_SRAM_1P_behavioral_bm_bist.memory[m] = $random;
-      dut.\u_core.eng[3].u_e.u_uc.u_mem .i_SRAM_1P_behavioral_bm_bist.memory[m] = $random;
     end
   end
 `endif
@@ -160,7 +159,7 @@ module tb_tt;
     clocks(10);
 
     hl_read1(16'h0000, r);
-    check(r == 32'h48524D03, "ID register over SPI");
+    check(r == 32'h48524D04, "ID register over SPI");
 
     hl_write1(16'h0010, 32'h180);       // uo_out[0] = E0 DOUT, idle high
     hl_read1(16'h0010, r);

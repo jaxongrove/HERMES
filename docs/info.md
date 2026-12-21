@@ -5,7 +5,7 @@ Tiny Tapeout datasheet page for HERMES. The full specification is docs/hermes_is
 ## How it works
 
 HERMES is a reprogrammable protocol emulator. Instead of fixed UART, SPI and I2C blocks it has
-four small VLIW protocol engines. Each engine runs one 32-bit micro-instruction per clock from its
+three small VLIW protocol engines. Each engine runs one 32-bit micro-instruction per clock from its
 own 256-word SRAM (an IHP RM_IHPSG13_1P_256x32 macro). One instruction can drive pins, shift data,
 count, test conditions, line-code, update a CRC and branch, all in the same cycle. A protocol is a
 short microprogram plus a few config registers, so new protocols can be loaded after tape-out.
@@ -23,8 +23,8 @@ The chip is controlled over an SPI target port (mode 0, MSB first, SCK at most c
 
 * `CSn` low, command byte (`0x02` write, `0x03` read), 16-bit address, then 32-bit words.
   Reads have 8 dummy clocks after the address.
-* `0x0000`: ID, reads `0x48524D03`.
-* `0x0001`: CTRL (`[3:0]` RUN per engine). `0x0002`: STATUS. `0x0003`: IRQ clear. `0x0004`: IRQ pin.
+* `0x0000`: ID, reads `0x48524D04`.
+* `0x0001`: CTRL (`[2:0]` RUN, one bit per engine). `0x0002`: STATUS. `0x0003`: IRQ clear. `0x0004`: IRQ pin.
 * `0x0010`-`0x001E`: output pin config (`uo_out[0..6]`, `uio[0..7]`).
 * `0x0100*(e+1)+r`: engine *e* config register *r*. `0x1000+0x100*e+pc`: engine *e* microcode.
 

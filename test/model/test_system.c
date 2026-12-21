@@ -93,21 +93,21 @@ static void test_spi_target(void) {
   const uint8_t tx[] = {0x9F, 0x00, 0x00, 0x13, 0x37, 0xAA, 0xC4};
   memcpy(SC.tx, tx, sizeof tx);
   SC.nframes = 3; SC.frame_len[0] = 3; SC.frame_len[1] = 2; SC.frame_len[2] = 2; SC.abort_bits = 4; /* 3rd frame aborted */
-  setup_spi_target(3);
+  setup_spi_target(2);
   tb_hook = hook_spi_target;
   tb_run(&C, 5, 0x10, 0);
-  tb_start(&C, 8, 0);
-  pe_write(&C, PE_A_ENG(3) + CFG_FIFO, 0xEF);
-  pe_write(&C, PE_A_ENG(3) + CFG_FIFO, 0x15); /* 3rd byte: TX empty -> 0xFF */
+  tb_start(&C, 4, 0);
+  pe_write(&C, PE_A_ENG(2) + CFG_FIFO, 0xEF);
+  pe_write(&C, PE_A_ENG(2) + CFG_FIFO, 0x15); /* 3rd byte: TX empty -> 0xFF */
   uint32_t got[16];
   int n = 0;
   for (int i = 0; i < 4000 && !SC.done; i++) {
     tb_run(&C, 1, 0x10, 0);
-    while (tb_rxf_avail(&C, 3) && n < 16) got[n++] = pe_read(&C, PE_A_ENG(3) + CFG_FIFO);
-    if (SC.frame == 1 && SC.phase == 0 && C.e[3].txf.n == 0 && n >= 3) pe_write(&C, PE_A_ENG(3) + CFG_FIFO, 0x42);
+    while (tb_rxf_avail(&C, 2) && n < 16) got[n++] = pe_read(&C, PE_A_ENG(2) + CFG_FIFO);
+    if (SC.frame == 1 && SC.phase == 0 && C.e[2].txf.n == 0 && n >= 3) pe_write(&C, PE_A_ENG(2) + CFG_FIFO, 0x42);
   }
   tb_run(&C, 50, 0x10, 0);
-  while (tb_rxf_avail(&C, 3) && n < 16) got[n++] = pe_read(&C, PE_A_ENG(3) + CFG_FIFO);
+  while (tb_rxf_avail(&C, 2) && n < 16) got[n++] = pe_read(&C, PE_A_ENG(2) + CFG_FIFO);
   tb_hook = NULL;
   CHECK(n == 5, "SPI target pushed %d bytes, want 5 (aborted byte dropped)", n);
   int ok = 1;
@@ -115,7 +115,7 @@ static void test_spi_target(void) {
   CHECK(ok, "SPI target received MOSI bytes in order");
   CHECK(SC.nrx >= 5 && SC.rx[0] == 0xEF && SC.rx[1] == 0x15 && SC.rx[2] == 0xFF && SC.rx[3] == 0x42,
         "SPI target MISO: %02x %02x %02x %02x", SC.rx[0], SC.rx[1], SC.rx[2], SC.rx[3]);
-  CHECK(C.e[3].doe == 0, "MISO released after CS");
+  CHECK(C.e[2].doe == 0, "MISO released after CS");
 }
 
 /* ======================= 2. host-link-only boot ======================= */
@@ -192,51 +192,41 @@ static void test_bridge(void) {
   CHECK(replies == len && rep_ok, "bridge: %d SPI replies to the host, ok=%d", replies, rep_ok);
 }
 
-/* ======================= 4. four engines concurrently ======================= */
+/* ======================= 4. three engines concurrently ======================= */
 static spi_ctl_t SC2;
 static void hook_all(pe_chip_t *c, uint8_t *ui, uint8_t *x) {
   (void)x;
   int uline = c->uo_out & 1;
   uart_rx_clock(&URX, uline);
-  spi_tgt_clock(&ST, c->uo_out >> 2 & 1, c->uo_out >> 1 & 1, c->uo_out >> 3 & 1);
   spi_ctl_clock(&SC2, c->uo_out >> 4 & 1);
-  *ui = (uint8_t)(uline | ST.miso << 1 | SC2.mosi << 2 | SC2.sck << 3 | SC2.cs << 4);
+  *ui = (uint8_t)(uline | SC2.mosi << 2 | SC2.sck << 3 | SC2.cs << 4);
 }
 static void test_concurrent(void) {
+  /* E0 UART TX looped back into E1 UART RX, E2 SPI target driven by an external controller */
   pe_reset(&C);
   memset(&URX, 0, sizeof URX); URX.bitclk = 16; URX.prev = 0; /* wait for idle-high before decoding */
-  memset(&ST, 0, sizeof ST); ST.pcs = 1; ST.reply = 0x33;
   memset(&SC2, 0, sizeof SC2); SC2.cs = 1; SC2.H = 10; SC2.nframes = 1; SC2.frame_len[0] = 8;
   for (int i = 0; i < 8; i++) SC2.tx[i] = (uint8_t)(0x80 | i);
-  CHECK(pe_load_image(&C, 0, "build/uart_tx.img") == 0 && pe_load_image(&C, 1, "build/uart_rx.img") == 0 &&
-        pe_load_image(&C, 2, "build/spi_ctrl_mode0.img") == 0, "concurrent: images");
-  setup_spi_target(3);
+  CHECK(pe_load_image(&C, 0, "build/uart_tx.img") == 0 && pe_load_image(&C, 1, "build/uart_rx.img") == 0,
+        "concurrent: images");
+  setup_spi_target(2);
   pe_write(&C, PE_A_PINCFG + 0, pincfg(0, 0, 0, 0, 0, 1));
-  tb_cfg(&C, 2, CFG_VPSEL, 1);
-  pe_write(&C, PE_A_PINCFG + 1, pincfg(2, 1, 0, 0, 0, 0));
-  pe_write(&C, PE_A_PINCFG + 2, pincfg(2, 2, 0, 0, 0, 1));
-  pe_write(&C, PE_A_PINCFG + 3, pincfg(2, 0, 0, 0, 0, 0));
   tb_hook = hook_all;
   tb_run(&C, 10, 0x10, 0);
-  tb_start(&C, 0xF, 0);
-  int u_sent = 0, u_got = 0, s_sent = 0, t_sent = 0, t_got = 0;
+  tb_start(&C, 0x7, 0);
+  int u_sent = 0, u_got = 0, t_sent = 0, t_got = 0;
   uint8_t ugot[32], tgot[32];
   for (int i = 0; i < 12000; i++) {
     if (u_sent < 24 && !tb_txf_full(&C, 0)) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, (uint32_t)(u_sent++ * 9 + 1) & 0xff);
-    if (s_sent < 24 && !tb_txf_full(&C, 2)) pe_write(&C, PE_A_ENG(2) + CFG_FIFO, (uint32_t)(0x40 + s_sent++));
-    if (t_sent < 8 && !tb_txf_full(&C, 3)) pe_write(&C, PE_A_ENG(3) + CFG_FIFO, (uint32_t)(0xD0 + t_sent++));
+    if (t_sent < 8 && !tb_txf_full(&C, 2)) pe_write(&C, PE_A_ENG(2) + CFG_FIFO, (uint32_t)(0xD0 + t_sent++));
     if (tb_rxf_avail(&C, 1) && u_got < 32) ugot[u_got++] = (uint8_t)pe_read(&C, PE_A_ENG(1) + CFG_FIFO);
-    if (tb_rxf_avail(&C, 2)) (void)pe_read(&C, PE_A_ENG(2) + CFG_FIFO);
-    if (tb_rxf_avail(&C, 3) && t_got < 32) tgot[t_got++] = (uint8_t)pe_read(&C, PE_A_ENG(3) + CFG_FIFO);
+    if (tb_rxf_avail(&C, 2) && t_got < 32) tgot[t_got++] = (uint8_t)pe_read(&C, PE_A_ENG(2) + CFG_FIFO);
     tb_run(&C, 1, 0x10, 0);
   }
   tb_hook = NULL;
   int ok = u_got == 24;
   for (int i = 0; ok && i < 24; i++) ok = ugot[i] == (uint8_t)(i * 9 + 1);
   CHECK(ok, "concurrent: UART %d/24 bytes correct", u_got);
-  ok = ST.n == 24;
-  for (int i = 0; ok && i < 24; i++) ok = ST.got[i] == 0x40 + i;
-  CHECK(ok, "concurrent: SPI controller -> target %d/24 bytes", ST.n);
   ok = t_got == 8 && SC2.nrx == 8;
   for (int i = 0; ok && i < 8; i++) ok = tgot[i] == (0x80 | i) && SC2.rx[i] == 0xD0 + i;
   CHECK(ok, "concurrent: SPI target %d/8 rx, controller saw %d replies", t_got, SC2.nrx);

@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 HALF = 4          # clocks per SCK half period (SCK = clk / 8)
 BIT = 16          # UART bit time in clocks (uart_tx.hasm BAUD_DIV)
-ID = 0x48524D03   # docs/hermes_isa.md section 7
+ID = 0x48524D04   # docs/hermes_isa.md section 7
 TX_BYTES = [0x48, 0x45, 0x52, 0x4D, 0x00, 0xFF, 0xA5, 0x5A]
 
 
@@ -107,9 +107,9 @@ class Host:
 
 
 def sram_handles(dut):
-    """The behavioural model memories of the 4 SRAM macros (RTL or gate-level hierarchy)."""
+    """The behavioural model memories of the 3 SRAM macros (RTL or gate-level hierarchy)."""
     out = []
-    for e in range(4):
+    for e in range(3):
         try:
             mem = dut.user_project.u_core.eng[e].u_e.u_uc.u_mem
         except AttributeError:

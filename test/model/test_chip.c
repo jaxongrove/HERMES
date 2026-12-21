@@ -22,10 +22,19 @@ static void xbar_ref(uint32_t cfg, int is_uio, int dout, int doe, int s0, int s1
 
 static void test_crossbar(void) {
   int bad = 0, total = 0;
-  for (uint32_t cfg = 0; cfg < 512; cfg++) {         /* every config word for engine 0..3 */
+  for (uint32_t cfg = 0; cfg < 512; cfg++) {         /* every config word (ENG 0..3) */
     for (int st = 0; st < 32; st++) {                 /* every dout/doe/s0/s1/flag combination */
       pe_reset(&C);
       int eng = cfg & 3;
+      if (eng >= PE_NUM_ENGINES) { /* ENG = 3: no engine, the pin behaves as unused */
+        int pu = (int)(cfg % 7), pb = (int)(cfg % 8);
+        pe_write(&C, PE_A_PINCFG + pu, cfg);
+        pe_write(&C, PE_A_PINCFG + 7 + pb, cfg);
+        if ((C.uo_out >> pu) & 1) bad++;
+        if ((C.uio_oe >> pb) & 1) bad++;
+        total += 2;
+        continue;
+      }
       pe_engine_t *E = &C.e[eng];
       E->dout = st & 1; E->doe = st >> 1 & 1; E->s0 = st >> 2 & 1; E->s1 = st >> 3 & 1; E->flag = st >> 4 & 1;
       int pin_uo = (int)(cfg % 7), pin_uio = 7 + (int)(cfg % 8);
@@ -47,10 +56,10 @@ static void test_crossbar(void) {
   /* IRQ pin overrides a pin with OR of engine IRQs */
   pe_write(&C, PE_A_IRQPIN, 1u | 9u << 1); /* uio[2] */
   CHECK((C.uio_oe >> 2 & 1) == 1 && (C.uio_out >> 2 & 1) == 0, "irq pin idle low, driven");
-  C.e[3].irq = 1;
+  C.e[2].irq = 1;
   pe_write(&C, PE_A_IRQPIN, 1u | 9u << 1);
-  CHECK((C.uio_out >> 2 & 1) == 1, "irq pin high when engine 3 irq");
-  pe_write(&C, PE_A_IRQCLR, 8);
+  CHECK((C.uio_out >> 2 & 1) == 1, "irq pin high when engine 2 irq");
+  pe_write(&C, PE_A_IRQCLR, 4);
   CHECK((C.uio_out >> 2 & 1) == 0, "irq pin low after clear");
   pe_write(&C, PE_A_IRQPIN, 1u | 4u << 1); /* uo_out[4] */
   C.e[1].irq = 1;
@@ -133,12 +142,12 @@ static void test_hostlink(void) {
   hl_write(&C, PE_A_ENG(0) + CFG_FIFO, f, 4);
   CHECK(C.e[0].txf.n == 4 && C.e[0].txf.d[0] == 11 && C.e[0].txf.d[3] == 44, "FIFO port burst write: n=%d", C.e[0].txf.n);
   /* FIFO read: early termination must not lose data */
-  for (int i = 0; i < 3; i++) { C.e[3].rxf.d[i] = 100u + (uint32_t)i; } C.e[3].rxf.n = 3; C.e[3].rxf.rd = 0;
-  CHECK(hl_read1(&C, PE_A_ENG(3) + CFG_FIFO) == 100, "FIFO read word 0");
-  CHECK(C.e[3].rxf.n == 2, "one word popped, n=%d", C.e[3].rxf.n);
+  for (int i = 0; i < 3; i++) { C.e[2].rxf.d[i] = 100u + (uint32_t)i; } C.e[2].rxf.n = 3; C.e[2].rxf.rd = 0;
+  CHECK(hl_read1(&C, PE_A_ENG(2) + CFG_FIFO) == 100, "FIFO read word 0");
+  CHECK(C.e[2].rxf.n == 2, "one word popped, n=%d", C.e[2].rxf.n);
   uint32_t two[2];
-  hl_read(&C, PE_A_ENG(3) + CFG_FIFO, two, 2);
-  CHECK(two[0] == 101 && two[1] == 102 && C.e[3].rxf.n == 0, "FIFO burst read %u %u n=%d", two[0], two[1], C.e[3].rxf.n);
+  hl_read(&C, PE_A_ENG(2) + CFG_FIFO, two, 2);
+  CHECK(two[0] == 101 && two[1] == 102 && C.e[2].rxf.n == 0, "FIFO burst read %u %u n=%d", two[0], two[1], C.e[2].rxf.n);
   /* status and control through the link */
   hl_write1(&C, PE_A_CTRL, 0x21);
   CHECK(C.run == 1 && C.go == 2, "CTRL over SPI: run=%x go=%x", C.run, C.go);
@@ -157,18 +166,18 @@ static void test_links(void) {
   /* E0: pull from host, push to E1 (RX_DST link). E1: pull, push to host. */
   pe_reset(&C);
   const uint32_t fwd[] = {ENC(0, 0, 0, 0, SH_PULL, 0, 0, 0), ENC(FL_JMP, 0, 0, 0, SH_PUSH, 0, 0, 0)};
-  for (int e = 0; e < 4; e++) { tb_prog(&C, e, fwd, 2); tb_cfg(&C, e, CFG_SHIFT, shcfg(0, 32, 0, 0, 0, 0, 0, 0)); }
+  for (int e = 0; e < PE_NUM_ENGINES; e++) { tb_prog(&C, e, fwd, 2); tb_cfg(&C, e, CFG_SHIFT, shcfg(0, 32, 0, 0, 0, 0, 0, 0)); }
   tb_cfg(&C, 0, CFG_FIFOCFG, 2);
   tb_cfg(&C, 1, CFG_FIFOCFG, 2);
-  tb_cfg(&C, 2, CFG_FIFOCFG, 2); /* chain 0 -> 1 -> 2 -> 3 -> host */
-  tb_start(&C, 0xF, 0);
+  /* chain 0 -> 1 -> 2 -> host */
+  tb_start(&C, 0x7, 0);
   int sent = 0, got = 0, ok = 1;
   for (int i = 0; i < 2000 && got < 64; i++) {
     if (sent < 64 && !tb_txf_full(&C, 0)) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, 0xA0000000u + (uint32_t)sent++);
-    if (tb_rxf_avail(&C, 3)) ok &= pe_read(&C, PE_A_ENG(3) + CFG_FIFO) == 0xA0000000u + (uint32_t)got++;
+    if (tb_rxf_avail(&C, 2)) ok &= pe_read(&C, PE_A_ENG(2) + CFG_FIFO) == 0xA0000000u + (uint32_t)got++;
     pe_clock(&C, 0, 0);
   }
-  CHECK(got == 64 && ok, "4-engine link chain delivered %d words in order (ok=%d)", got, ok);
+  CHECK(got == 64 && ok, "3-engine link chain delivered %d words in order (ok=%d)", got, ok);
   /* backpressure: E1 stopped, E0 fills E1's TXF then stalls */
   pe_reset(&C);
   tb_prog(&C, 0, fwd, 2);
@@ -181,15 +190,24 @@ static void test_links(void) {
   tb_run(&C, 20, 0, 0);
   CHECK(C.e[1].txf.n == 4 && C.e[0].stalls > 0 && C.e[0].txf.n == 1, "link backpressure: E1.txf=%d E0 stalls=%llu E0.txf=%d",
         C.e[1].txf.n, (unsigned long long)C.e[0].stalls, C.e[0].txf.n);
-  /* ring wrap: E3 links into E0 */
+  /* ring wrap: E2 links into E0 */
   pe_reset(&C);
-  tb_prog(&C, 3, fwd, 2);
-  tb_cfg(&C, 3, CFG_SHIFT, shcfg(0, 32, 0, 0, 0, 0, 0, 0));
-  tb_cfg(&C, 3, CFG_FIFOCFG, 2);
-  pe_write(&C, PE_A_ENG(3) + CFG_FIFO, 0x77);
-  tb_start(&C, 8, 0);
+  tb_prog(&C, 2, fwd, 2);
+  tb_cfg(&C, 2, CFG_SHIFT, shcfg(0, 32, 0, 0, 0, 0, 0, 0));
+  tb_cfg(&C, 2, CFG_FIFOCFG, 2);
+  pe_write(&C, PE_A_ENG(2) + CFG_FIFO, 0x77);
+  tb_start(&C, 4, 0);
   tb_run(&C, 4, 0, 0);
-  CHECK(C.e[0].txf.n == 1 && C.e[0].txf.d[0] == 0x77, "E3 -> E0 ring link");
+  CHECK(C.e[0].txf.n == 1 && C.e[0].txf.d[0] == 0x77, "E2 -> E0 ring link");
+  /* engine 3 does not exist: its CTRL bits, registers and microcode are ignored */
+  pe_reset(&C);
+  pe_write(&C, PE_A_CTRL, 0xFF);
+  CHECK(pe_read(&C, PE_A_CTRL) == 0x77, "CTRL keeps only engines 0-2: %x", pe_read(&C, PE_A_CTRL));
+  pe_write(&C, PE_A_CTRL, 0);
+  pe_write(&C, 0x0400 + CFG_MATCH, 0x1234);
+  CHECK(pe_read(&C, 0x0400 + CFG_MATCH) == 0, "engine 3 config space reads 0");
+  pe_write(&C, PE_A_PINCFG, 0x103); /* uo_out[0], EN, ENG=3 */
+  CHECK(pe_read(&C, PE_A_PINCFG) == 0x103 && (C.uo_out & 1) == 0, "pin with ENG=3 stays unused");
 
   /* flag timing: E1 sets FLAG at its 3rd tick; E0 (fnext) and E2 (fprev) see it on the same tick */
   pe_reset(&C);

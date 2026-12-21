@@ -4,7 +4,8 @@
 
 #include <stdint.h>
 
-#define PE_NUM_ENGINES 4
+#define PE_NUM_ENGINES 3
+#define PE_ENG_MASK ((1u << PE_NUM_ENGINES) - 1) /* CTRL/STATUS bits that exist */
 #define PE_UC_WORDS 256
 #define PE_FIFO_DEPTH 4
 #define PE_NUM_OUTPINS 15 /* uo_out[0..6], uio[0..7] */
@@ -50,6 +51,6 @@ enum pe_cfg {
 #define PE_A_PINCFG 0x0010 /* .. 0x001e */
 #define PE_A_ENG(e) (0x0100u * ((e) + 1))
 #define PE_A_UC(e) (0x1000u + 0x100u * (e))
-#define PE_ID_VALUE 0x48524D03u /* "HRM" v3 */
+#define PE_ID_VALUE 0x48524D04u /* "HRM" v4 */
 
 #endif

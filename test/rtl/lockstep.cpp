@@ -66,8 +66,7 @@ static Eng *eng(LS *l, int i) {
   switch (i) {
   case 0: return r->__PVT__hermes_core__DOT__eng__BRA__0__KET____DOT__u_e;
   case 1: return r->__PVT__hermes_core__DOT__eng__BRA__1__KET____DOT__u_e;
-  case 2: return r->__PVT__hermes_core__DOT__eng__BRA__2__KET____DOT__u_e;
-  default: return r->__PVT__hermes_core__DOT__eng__BRA__3__KET____DOT__u_e;
+  default: return r->__PVT__hermes_core__DOT__eng__BRA__2__KET____DOT__u_e;
   }
 }
 

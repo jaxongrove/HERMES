@@ -1,8 +1,8 @@
 {
   "//": "HERMES LibreLane configuration for the Tiny Tapeout IHP SG13CMOS5L 8x4 tile.",
   "//": "Based on TinyTapeout/ttihp-verilog-template and TinyTapeout/ttihp-cmos5l-sram-example.",
-  "//": "PL_TARGET_DENSITY_PCT: about 450k um2 of logic in ~1.03M um2 of free core (44%).",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "PL_TARGET_DENSITY_PCT: about 350k um2 of logic (3 engines) in ~1.06M um2 of free core; run 1 (4 engines) placed at 67%.",
+  "PL_TARGET_DENSITY_PCT": 55,
   "//": "60 MHz (info.yaml clock_hz). Pre-layout STA: +0.72 ns slow-corner slack with a 30k wire load (docs/timing.md).",
   "CLOCK_PERIOD": 16.667,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -17,7 +17,7 @@
   "VERILOG_INCLUDE_DIRS": [
     "dir::."
   ],
-  "//": "======== 4 x IHP SRAM macro (RM_IHPSG13_1P_256x32_c2_bm_bist, 416.64 x 118.78 um), one per engine ========",
+  "//": "======== 3 x IHP SRAM macro (RM_IHPSG13_1P_256x32_c2_bm_bist, 416.64 x 118.78 um), one per engine ========",
   "meta": {
     "flow": "Classic",
     "substituting_steps": {
@@ -25,37 +25,21 @@
     }
   },
   "//": "x = 3.36 + k * 44.96 puts each macro's Metal4 power columns under the PDN stripes (PDN_V* below).",
-  "//": "E0, E3 bottom corners flipped (FS, pins face up); E1, E2 along the top edge (N, pins face down),",
-  "//": "clear of the tile's I/O pins at x = 30..191 um on the top edge.",
+  "//": "All three along the bottom edge, flipped (FS, pins face up), with ~210 um routing channels between them;",
+  "//": "the top of the die stays free for logic next to the tile's I/O pins (x = 30..191 um, top edge).",
   "MACROS": {
     "RM_IHPSG13_1P_256x32_c2_bm_bist": {
       "instances": {
         "u_core.eng[0].u_e.u_uc.u_mem": {
-          "location": [
-            3.36,
-            3.78
-          ],
+          "location": [3.36, 3.78],
           "orientation": "FS"
         },
         "u_core.eng[1].u_e.u_uc.u_mem": {
-          "location": [
-            452.96,
-            588.08
-          ],
-          "orientation": "N"
+          "location": [632.8, 3.78],
+          "orientation": "FS"
         },
         "u_core.eng[2].u_e.u_uc.u_mem": {
-          "location": [
-            947.52,
-            588.08
-          ],
-          "orientation": "N"
-        },
-        "u_core.eng[3].u_e.u_uc.u_mem": {
-          "location": [
-            1262.24,
-            3.78
-          ],
+          "location": [1262.24, 3.78],
           "orientation": "FS"
         }
       },
@@ -85,9 +69,7 @@
     "u_core\\.eng\\\\?\\[1\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDD! VSS!",
     "u_core\\.eng\\\\?\\[1\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDDARRAY! VSS!",
     "u_core\\.eng\\\\?\\[2\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDD! VSS!",
-    "u_core\\.eng\\\\?\\[2\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDDARRAY! VSS!",
-    "u_core\\.eng\\\\?\\[3\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDD! VSS!",
-    "u_core\\.eng\\\\?\\[3\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDDARRAY! VSS!"
+    "u_core\\.eng\\\\?\\[2\\\\?\\]\\.u_e\\.u_uc\\.u_mem VPWR VGND VDDARRAY! VSS!"
   ],
   "//": "pdngen leaves the SRAMs alone; Project.ExtendPowerStripes (librelane_plugin_sram_pdn.py) powers them.",
   "PDN_CFG": "dir::pdn_cfg.tcl",
@@ -106,6 +88,8 @@
   "RIGHT_MARGIN_MULT": 6,
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
+  "//": "Global-routing capacity derating (default 0.3). Run 2 at 0.1 cleared the estimate; detailed routing decides.",
+  "GRT_ADJUSTMENT": 0.2,
   "IO_PIN_H_LENGTH": 2,
   "IO_PIN_V_LENGTH": 2,
   "//": "PDN stripes matched to the SRAM's Metal4 power columns (44.96 = 4 x 11.24 um column pitch).",

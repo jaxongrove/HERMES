@@ -1,11 +1,13 @@
-# Project plan (draft: finalised once an architecture is chosen)
+# Project plan
+
+Architecture: option C, built as **HERMES**: 3 VLIW protocol engines (ISA v0.4), each with a 256x32 IHP SRAM, on the 8x4 IHP SG13CMOS5L tile. It started with 4 engines; the fourth was dropped on Dec 21 because the 4-engine layout did not route on the tile's three signal layers (Metal2–Metal4). Progress and the live roadmap are in `README.md`.
 
 Deadline: **2027-01-18 23:59 AoE**. Internal RTL freeze: **Jan 13**. Docs freeze: **Jan 17**.
 
 ## Repository layout (based on the TT IHP Verilog template)
 
 ```
-src/                 Verilog RTL (project.v top = tt_um_*), config.json, custom SDC
+src/                 Verilog RTL (tt_um_hermes.v top), LibreLane config.json, SRAM power-hookup files
 model/               C golden model: cycle-accurate engine ISS + pin-level device models
 tools/asm/           Assembler (source -> load image), disassembler
 fw/host/             RP2350 loader (MicroPython or C SDK) and demo scripts
@@ -39,7 +41,8 @@ info.yaml            8x4 tiles, pinout
 | Risk | Mitigation |
 |---|---|
 | SRAM macro integration (power stripes, LVS) | Harden a skeleton with macros in week 1. Keep a latch-store fallback behind a `define`. |
-| Timing at 60+ MHz on SG13G2 at 1.2 V | Register condition and LUT outputs, and keep the micro-instruction decode shallow. Get timing numbers in week 1. |
+| Routability on 3 signal layers (CMOS5L: Metal2–Metal4) | Hit on Dec 21: 4 engines did not route. Mitigated by going to 3 engines and putting the SRAMs along one edge; next fallbacks are the area cuts in `WIP.md` W18. |
+| Timing at 60+ MHz on SG13CMOS5L at 1.2 V | Register condition and LUT outputs, and keep the micro-instruction decode shallow. Get timing numbers in week 1. |
 | ISA churn breaks model, RTL and assembler together | Generate instruction field tables from one source (a YAML or C header) for the model, assembler and RTL decoder. |
 | 10BASE-T clock accuracy (±100 ppm) | Stretch only. Document a dedicated oscillator on a Pmod. |
 | CI 6 h limit | Use a local LibreLane run plus the TT custom-GDS action if needed. |

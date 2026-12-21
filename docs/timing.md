@@ -2,6 +2,8 @@
 
 **Result: every timing check is met at 60 MHz in all three IHP SG13CMOS5L corners (the Tiny Tapeout shuttle PDK)**, with the SRAM macros' own timing models. The worst case (slow corner) leaves 3.7 ns of a 16.7 ns cycle with no wire load. With pessimistic statistical wire loads it leaves 0.7–1.3 ns. The remaining hold and fanout items are what the Tiny Tapeout / LibreLane flow repairs automatically after clock-tree synthesis. These are pre-layout numbers; the real check is the post-route STA from the first TT hardening run ([WIP W19](../WIP.md)).
 
+**v0.4 (3 engines, Dec 21):** re-run on the 3-engine netlist; the engine paths are unchanged, so the slack barely moves. Slow corner reg→reg: +3.78 ns (no wire load), +1.30 ns (10k), +0.79 ns (30k); to SRAM: +4.77 / +2.25 / +1.72 ns. Typ and fast are within 0.1 ns of the table below. Hold on SRAM data-in is −0.31 to −0.72 ns, left to the flow's post-CTS repair as before. The tables below are the v0.3.1 (4-engine) run.
+
 Reproduce with `make sta` (it needs OpenSTA; `synth/build_opensta.sh` builds it). The summary goes to `build/synth/sta_summary.txt`.
 
 ## Method

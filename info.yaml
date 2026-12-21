@@ -3,7 +3,7 @@ project:
   title:        "HERMES"
   author:       "Jaxon"
   discord:      ""
-  description:  "Reprogrammable protocol emulator: 4 VLIW protocol engines (UART, SPI, I2C, 1-Wire, WS2812, ...) loaded over SPI"
+  description:  "Reprogrammable protocol emulator: 3 VLIW protocol engines (UART, SPI, I2C, Manchester, USB-LS, ...) loaded over SPI"
   language:     "Verilog"
   clock_hz:     60000000
 

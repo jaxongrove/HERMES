@@ -61,7 +61,7 @@ static uint32_t rand_cfg(int r) {
 }
 
 static void bus_op(void) {
-  int e = (int)rn(4);
+  int e = (int)rn(PE_NUM_ENGINES + 1); /* includes the absent engine 3 */
   switch (rn(12)) {
   case 0: case 1: case 2: pe_write(&C, (uint16_t)(PE_A_ENG(e) + CFG_FIFO), rnd()); break;
   case 3: case 4: (void)pe_read(&C, (uint16_t)(PE_A_ENG(e) + CFG_FIFO)); break;
@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
   for (int sd = first; sd < first + seeds; sd++) {
     rs = 0x9E3779B97F4A7C15ull * (uint64_t)sd + 1;
     pe_reset(&C);
-    for (int e = 0; e < 4; e++) {
+    for (int e = 0; e <= PE_NUM_ENGINES; e++) { /* one past the last engine: writes there must be ignored */
       for (int r = 0; r < CFG_NREGS; r++) pe_write(&C, (uint16_t)(PE_A_ENG(e) + r), rand_cfg(r));
       int n = 24 + (int)rn(8);
       for (int a = 0; a < n; a++) pe_write(&C, (uint16_t)(PE_A_UC(e) + a), rand_ins());
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
       if (rn(6) == 0) bus_op();
       pe_clock(&C, ui, ext);
     }
-    for (int e = 0; e < 4; e++) {
+    for (int e = 0; e < PE_NUM_ENGINES; e++) {
       total_ticks += C.e[e].ticks;
       total_stalls += C.e[e].stalls;
       total_replays += C.e[e].replays;

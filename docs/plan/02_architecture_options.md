@@ -101,6 +101,8 @@ Program store: **one SP 256x32 SRAM per engine**, with 256 micro-instructions ea
 | Crossbar, host link, inter-engine links | 2.5–3 |
 | **Total** | **≈17–19** (headroom for a 5th engine or option D) |
 
+> **As built (Dec 21, ISA v0.4): 3 engines.** The estimate above was low. With 4 engines the standard cells came to 450k µm² (Yosys) and, more importantly, the CMOS5L tile only routes signals on Metal2–Metal4, so the first two hardening runs overflowed routing (Metal3 at 99–132% of capacity). HERMES now has 3 engines and 3 SRAM macros: 345k µm² of cells plus 149k µm² of SRAM. See `docs/hermes_isa.md` section 10 and `WIP.md` W22.
+
 - **Flexibility:** high, and easy to argue in the write-up. The engine has *mechanisms* (shift, count, match, code, CRC, boolean conditions), never *protocols*. A brand-new protocol is "pick a line code, a CRC polynomial, and write a 10–40 word microprogram". The demo can show a protocol written after tape-out, for example a made-up one or SENT or LIN.
 - **Protocols (est.):** UART (any baud, parity, 9-bit), SPI controller and target in modes 0–3, I2C controller and target at 100/400k/1M with clock stretching, 1-Wire, WS2812, I2S, JTAG/SWD, PS/2, DMX512, LIN, Manchester/IR. CAN 2.0 with an external transceiver (hardware stuffing, CRC15, arbitration via the match register). **USB-LS device** with hardware NRZI, stuffing, CRC and SE0 detect, and autonomous ACK/NAK within the 7.5-bit turnaround while the RP2350 pre-loads IN data. **10BASE-T** TX and RX: exactly 3 cycles per half-bit at 60 MHz, Manchester decode by 6x oversampling in the coder, with an external magnetics and comparator Pmod. This one is a stretch, and its ±100 ppm clock requirement is marginal on the demo board crystal.
 - **Novelty:** high. VLIW microcode plus LUT conditions plus protocol-agnostic coding hardware is a clear answer to "what would you do differently than PIO and PRU".
@@ -137,7 +139,7 @@ A LUT4 fabric needs about 100–150 configuration bits per logic cell for routin
 | Area (tile-eq. of ~24 budget) | 14–17 | 20–23 | **17–19** | 23–27 |
 | Flexibility for new protocols | ●●●○ | ●●●● (slow) | **●●●●** | ●●●●● |
 | Hardware protocol work (judges want it) | ●●○○ | ●○○○ | **●●●●** | ●●●● |
-| Concurrent protocols | 4 | 2 | **4 (5)** | 3–4 plus upper layers |
+| Concurrent protocols | 4 | 2 | **4 (5)** → 3 as built | 3–4 plus upper layers |
 | UART, SPI, I2C (both roles) | ✓ | ✓ | **✓** | ✓ |
 | 1-Wire, WS2812, I2S, JTAG, PS/2, DMX | ✓ | ✓ | **✓** | ✓ |
 | CAN | ◐ | ◐ | **✓** | ✓ |
@@ -148,5 +150,7 @@ A LUT4 fabric needs about 100–150 configuration bits per logic cell for routin
 | Toolchain effort | assembler | GCC (free) | **assembler** | assembler + GCC |
 
 ## Recommendation
+
+> **Decision:** option C was chosen on Dec 20 and built as HERMES. On Dec 21 it was cut from 4 to 3 engines for routability (see the note under option C).
 
 **Option C, with D's supervisor as an optional stretch if hardening goes well by about Jan 8.** It gives the strongest flexibility story ("mechanisms, not protocols"), it does the hardware line coding and CRC work the FAQ explicitly rewards, it fits with margin, and it is achievable in 4 weeks. Option A is the fallback if we decide SRAM macros are too risky, because the C model, assembler and test infrastructure carry over almost unchanged.

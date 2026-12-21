@@ -1,6 +1,6 @@
-# HERMES: ISA and architecture spec v0.3.1 (draft)
+# HERMES: ISA and architecture spec v0.4 (draft)
 
-Status: **draft v0.3.1**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `src/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
+Status: **draft v0.4**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `src/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
 
 ## 1. Chip overview
 
@@ -8,17 +8,17 @@ Status: **draft v0.3.1**. Everything here can change until the ISA freeze. The C
             +--------------------------- chip (8x4 tiles) ----------------------------+
  ui_in[7:5] |  Host link (SPI target) --> regs / microcode write / FIFO access       |
  uo_out[7]  |        |                                                                |
-            |  +-----------+  +-----------+  +-----------+  +-----------+             |
-            |  | Engine 0  |->| Engine 1  |->| Engine 2  |->| Engine 3  |-> (to E0)  |
-            |  | 256x32 uc |  | 256x32 uc |  | 256x32 uc |  | 256x32 uc |  link FIFOs |
-            |  +-----------+  +-----------+  +-----------+  +-----------+             |
+            |  +-----------+     +-----------+     +-----------+                      |
+            |  | Engine 0  |---->| Engine 1  |---->| Engine 2  |----> (to E0)         |
+            |  | 256x32 uc |     | 256x32 uc |     | 256x32 uc |      link FIFOs      |
+            |  +-----------+     +-----------+     +-----------+                      |
             |        \  DOUT/DOE/S0/S1/FLAG    |         VP0..VP7 inputs              |
             |         +---------- Pin crossbar (out cfg x15, in select x32) --------+   |
             +-----------------------------------------------------------------------+
                uo_out[6:0] (7 out), uio[7:0] (8 bidir), ui_in[7:0] readable by engines
 ```
 
-- **4 engines**, each with a private 256 x 32-bit microcode SRAM (IHP SP 256x32 macro).
+- **3 engines**, each with a private 256 x 32-bit microcode SRAM (IHP SP 256x32 macro). (v0.3 had 4; the fourth did not route on the 8x4 CMOS5L tile, see section 10.) Engines form a ring: E0 → E1 → E2 → E0, so "previous" and "next" wrap modulo 3.
 - An engine executes **one 32-bit VLIW micro-instruction per tick**. A tick comes from a per-engine fractional clock divider: `tick period = DIV_INT + DIV_FRAC/256` clocks, minimum 1.
 - Every instruction takes exactly `1 + DELAY` ticks, except when it stalls on a `WAIT` or a blocking FIFO op, or replays because of a stuff bit (section 5). Timing is fully deterministic and statically countable.
 
@@ -175,7 +175,7 @@ All conditions are evaluated on **state at the start of the tick**. For example,
 8. Otherwise apply SHIFT, CTR and AUX, compute the next PC, and set `DLY ← DLY field`.
 9. Update `VPPREV ← VP`.
 
-All conditions, stall checks and cross-engine inputs (neighbour FLAGs, the next engine's TXF level for linked pushes, the TXF level for `TXE`) use start-of-clock state, so the four engines and the host link act as one synchronous clock edge and their order does not matter.
+All conditions, stall checks and cross-engine inputs (neighbour FLAGs, the next engine's TXF level for linked pushes, the TXF level for `TXE`) use start-of-clock state, so the three engines and the host link act as one synchronous clock edge and their order does not matter.
 
 **Line coder, TX** (on each non-replayed output bit *b*):
 
@@ -197,7 +197,7 @@ There are 15 output pin config registers. Global addresses 0x10–0x16 are `uo_o
 
 | Bits | Field |
 |---|---|
-| `[1:0]` | engine |
+| `[1:0]` | engine (0–2). 3 selects no engine: the pin behaves as unused (EN=0), though the register keeps the written value |
 | `[3:2]` | role: 0 DOUT, 1 S0, 2 S1, 3 FLAG |
 | `[4]` | INV (invert value) |
 | `[5]` | GATE: value ← value & S1 of the same engine (for example USB SE0: D+ = DOUT&S1, D- = !DOUT&S1) |
@@ -220,16 +220,16 @@ Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, th
 
 | Address | Contents |
 |---|---|
-| 0x0000 | ID (RO) = `0x48524D03` |
-| 0x0001 | CTRL: `[3:0]` RUN, `[7:4]` GO. Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
-| 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky) |
+| 0x0000 | ID (RO) = `0x48524D04` |
+| 0x0001 | CTRL: `[2:0]` RUN, `[6:4]` GO (one bit per engine; bits 3 and 7 read 0). Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
+| 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky). Bit *e* of each nibble is engine *e*; bit 3 of each nibble reads 0. |
 | 0x0003 | IRQ clear: write 1s. `[3:0]` IRQ, `[19:16]` OVF |
 | 0x0004 | IRQPIN (R/W): `[0]` enable, `[4:1]` physical output pin index (0–14) that carries OR(IRQ). On a `uio` pin it forces OE=1. Index 15 selects no pin. |
 | 0x0010–0x001E | Pin output config |
-| 0x0100 * (e+1) + r | Engine *e* config register *r* (section 2) |
-| 0x1000 + 0x100*e + pc | Engine *e* microcode word |
+| 0x0100 * (e+1) + r | Engine *e* config register *r* (section 2), e = 0–2 (0x0100–0x03FF) |
+| 0x1000 + 0x100*e + pc | Engine *e* microcode word, e = 0–2 (0x1000–0x12FF) |
 
-Microcode is **write-only**, and written only while that engine is stopped (writes while running are ignored), because its single-port SRAM is busy fetching. Microcode reads return 0. The SRAM powers up with random contents, so the host must load every word a program can reach. Unused addresses read as 0.
+Microcode is **write-only**, and written only while that engine is stopped (writes while running are ignored), because its single-port SRAM is busy fetching. Microcode reads return 0. The SRAM powers up with random contents, so the host must load every word a program can reach. Unused addresses (including the former engine 3 ranges 0x0400–0x04FF and 0x1300–0x13FF) ignore writes and read as 0.
 
 **Bit-level rules.** The link samples SCK/CSn/MOSI after the 2-FF synchroniser and acts on one clock edge with start-of-clock state, like the engines: a write lands on the same edge as the engines' tick, and a FIFO port write is checked against the TXF level at the start of that clock. The frame bit counter is bounded (after 95 bits it wraps back to 64), so bursts of any length work.
 
@@ -237,7 +237,7 @@ Microcode is **write-only**, and written only while that engine is stopped (writ
 
 - **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. Checked pre-layout in all corners: see [`timing.md`](timing.md).
 - When the engine is stalled or there is no tick, the SRAM re-reads the current PC.
-- **Measured (Yosys, IHP SG13G2 typical lib, v0.3.1 RTL):** about 920 flip-flops and 6K cells per engine (about 100k µm² including its two FIFOs); the whole chip is about 27.5K cells and 450k µm² of standard cells (after the timing fixes) plus 4 × 49.5k µm² SRAM macros, so about 650k µm² before routing. That is about 21 tile-equivalents of the 24 budgeted. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
+- **Measured (Yosys, IHP SG13CMOS5L typical lib, v0.4 RTL):** about 920 flip-flops and 6K cells per engine (about 106k µm² including its two FIFOs); the whole chip is about 20.8K cells and 345k µm² of standard cells plus 3 × 49.5k µm² SRAM macros, so about 495k µm² before routing. With 4 engines (v0.3.1, 450k µm² of cells) the first Tiny Tapeout hardening runs did not route: the CMOS5L tile has only Metal2–Metal4 for signals, and Metal3 demand reached 99–132% of capacity. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
 
 ## 9. Example programs
 
@@ -280,7 +280,19 @@ bit:  side 01                               ; SCK rising
 .wrap
 ```
 
-## 10. Changes in v0.3.1 (RTL bring-up, no encoding changes)
+## 10. Changes in v0.4 (3 engines, no instruction encoding changes)
+
+| Change | Why |
+|---|---|
+| 3 engines instead of 4; the link/flag ring is E0 → E1 → E2 → E0 | Routability: with 4 engines the first two LibreLane runs on the 8x4 CMOS5L tile overflowed global routing (Metal3 at 132%, then 99% with less derating) and failed detailed routing. 3 engines cut the standard-cell area by 23% and free one SRAM macro. |
+| CTRL/STATUS/IRQCLR keep their nibble layout; engine 3's bits read 0 and ignore writes | Host software and field positions stay the same. |
+| Engine 3 address ranges (0x0400–0x04FF, 0x1300–0x13FF) are unmapped | No engine there. |
+| Pin config ENG = 3 selects no engine (pin unused) | The 2-bit field is kept. |
+| ID = `0x48524D04` | Host software can tell the 3-engine chip apart. |
+
+Protocol coverage is unchanged (every program runs on any engine), but at most three run at once: for example a full-duplex UART (2 engines) plus one SPI or I2C engine.
+
+## 10a. Changes in v0.3.1 (RTL bring-up, no encoding changes)
 
 | Change | Why |
 |---|---|
@@ -290,7 +302,7 @@ bit:  side 01                               ; SCK rising
 | Host link and engines act on one clock edge with start-of-clock state (model split into `hostlink_pre`/`hostlink_post`) | Matches single-edge RTL; checked in lockstep. |
 | Host link bit counter bounded (wraps 96 → 64) | The model's 32-bit counter would wrap after 2³² bits and re-decode the command; the RTL needs 7 bits instead of 32. |
 
-## 10a. Changes in v0.3
+## 10b. Changes in v0.3
 
 | Change | Why | Evidence |
 |---|---|---|
