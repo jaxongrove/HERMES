@@ -100,5 +100,7 @@
   "DRT_ANTENNA_REPAIR_ITERS": 0,
   "DECAP_CELLS": [],
   "RUN_POST_GRT_DESIGN_REPAIR": true,
-  "RUN_POST_GRT_RESIZER_TIMING": true
+  "RUN_POST_GRT_RESIZER_TIMING": true,
+  "//irdrop": "PSM reports the Metal4 VPWR stripes over each SRAM's VDD!/VDDARRAY! column break as shorts with the LEF keep-out bar (LEF y 39-45, FS: y 77.4-83.5); the GDS has no metal there (same finding and waiver as kdp1965/ihp-um-janestreet-prism). PSM-0069 then aborts the informational IR drop step; LVS and KLayout DRC are the verdict.",
+  "RUN_IRDROP_REPORT": false
 }
