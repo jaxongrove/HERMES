@@ -100,5 +100,7 @@
   "DRT_ANTENNA_REPAIR_ITERS": 0,
   "DECAP_CELLS": [],
   "//irdrop": "PSM reports the Metal4 VPWR stripes over each SRAM's VDD!/VDDARRAY! column break as shorts with the LEF keep-out bar (LEF y 39-45, FS: y 77.4-83.5); the GDS has no metal there (same finding and waiver as kdp1965/ihp-um-janestreet-prism). PSM-0069 then aborts the informational IR drop step; LVS and KLayout DRC are the verdict.",
-  "RUN_IRDROP_REPORT": false
+  "RUN_IRDROP_REPORT": false,
+  "//antenna": "151 nets still violated after DRT with the default 10% margin (pre-route diodes from GRT estimates); a larger margin inserts diodes for the borderline nets before detailed routing, as the DRT antenna re-route does not fit in the 6 h job.",
+  "GRT_ANTENNA_REPAIR_MARGIN": 40
 }
