@@ -102,5 +102,8 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "//irdrop": "PSM reports the Metal4 VPWR stripes over each SRAM's VDD!/VDDARRAY! column break as shorts with the LEF keep-out bar (LEF y 39-45, FS: y 77.4-83.5); the GDS has no metal there (same finding and waiver as kdp1965/ihp-um-janestreet-prism). PSM-0069 then aborts the informational IR drop step; LVS and KLayout DRC are the verdict.",
-  "RUN_IRDROP_REPORT": false
+  "RUN_IRDROP_REPORT": false,
+  "//wire": "m1e post-route: slow corner -3.2 ns, 255 max-cap (buf_1 into 0.45-0.5 pF) even with post-GRT repair; cap long wires so the resizer buffers them.",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 200,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 200
 }
