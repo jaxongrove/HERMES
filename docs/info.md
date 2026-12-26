@@ -23,7 +23,7 @@ The chip is controlled over an SPI target port (mode 0, MSB first, SCK at most c
 
 * `CSn` low, command byte (`0x02` write, `0x03` read), 16-bit address, then 32-bit words.
   Reads have 8 dummy clocks after the address.
-* `0x0000`: ID, reads `0x48524D04`.
+* `0x0000`: ID, reads `0x48524D05`.
 * `0x0001`: CTRL (`[2:0]` RUN, one bit per engine). `0x0002`: STATUS. `0x0003`: IRQ clear. `0x0004`: IRQ pin.
 * `0x0010`-`0x001E`: output pin config (`uo_out[0..6]`, `uio[0..7]`).
 * `0x0100*(e+1)+r`: engine *e* config register *r*. `0x1000+0x100*e+pc`: engine *e* microcode.

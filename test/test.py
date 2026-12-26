@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 HALF = 4          # clocks per SCK half period (SCK = clk / 8)
 BIT = 16          # UART bit time in clocks (uart_tx.hasm BAUD_DIV)
-ID = 0x48524D04   # docs/hermes_isa.md section 7
+ID = 0x48524D05   # docs/hermes_isa.md section 7
 TX_BYTES = [0x48, 0x45, 0x52, 0x4D, 0x00, 0xFF, 0xA5, 0x5A]
 
 
@@ -38,7 +38,9 @@ def assemble(name):
 
 
 def bit(sig, i):
-    return (sig.value.to_unsigned() >> i) & 1
+    # One bit only: in the gate-level run, pins driven by engines that execute
+    # uninitialised SRAM are X, and that must not poison a read of another pin.
+    return int(sig.value[i])
 
 
 class Host:

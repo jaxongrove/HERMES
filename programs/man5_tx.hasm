@@ -1,7 +1,7 @@
-; 10 Mbit/s Manchester transmitter (IEEE 802.3 polarity: 1 = low->high).
-; clk = 60 MHz, tick = half-bit = 3 clk. Streams R0+1 bits from the TX FIFO with autopull.
+; Manchester transmitter (IEEE 802.3 polarity: 1 = low->high), tick = half-bit.
+; clk = 60 MHz: div 6 (as here) = 5 Mbit/s to pair with man5_rx; div 3 = 10 Mbit/s TX. Streams R0+1 bits from the TX FIFO with autopull.
 ; Output pin: DOUT, IDLE=0.
-.cfg div int=3
+.cfg div int=6
 .cfg shift dir=lsb w=8 autopull=1
 .cfg coder mode=man inv=1
 

@@ -104,7 +104,7 @@ module hermes_engine (
   wire [5:0] crc_w    = {1'b0, c_crccfg[4:0]} + 6'd1;
   wire       crc_refl = c_crccfg[5];
   wire [24:0] period_raw = {1'b0, c_div[23:8], 8'd0} + {17'd0, c_div[7:0]};
-  wire [24:0] period = (period_raw < 25'd256) ? 25'd256 : period_raw;
+  wire [24:0] period = (period_raw < 25'd512) ? 25'd512 : period_raw;   // v0.5: minimum tick 2 clocks
 
   function [31:0] wmask(input [5:0] w);
     wmask = (w >= 6'd32) ? 32'hFFFFFFFF : ((32'd1 << w) - 32'd1);
@@ -166,10 +166,16 @@ module hermes_engine (
                      .pop(rxf_hpop), .head(rxf_head), .count(rxf_n));
 
   // ---------------- microcode SRAM: address = next PC ----------------
+  // v0.5: the SRAM word is latched into the instruction register one clock
+  // after the read, and the engine executes from that register. Ticks are at
+  // least 2 clocks apart (minimum DIV), so ins always holds mem[pc] on a tick,
+  // and the SRAM access time is off the execute path.
   reg  [7:0]  pc_n;
-  wire [31:0] ins;
+  wire [31:0] ins_sram;
+  reg  [31:0] ins;
   hermes_sram u_uc (.clk(clk), .we(uc_we & ~run), .addr((uc_we & ~run) ? uc_addr : pc_n),
-                    .din(uc_wdata), .dout(ins));
+                    .din(uc_wdata), .dout(ins_sram));
+  always @(posedge clk) ins <= ins_sram;
 
   // ---------------- inputs / conditions ----------------
   reg [7:0] vp;
@@ -201,7 +207,8 @@ module hermes_engine (
   wire [1:0] f_dly   = ins[1:0];
 
   wire [24:0] acc_inc = acc + 25'd256;
-  wire        tick = run & en & (acc_inc >= period);
+  reg         fhold;   // fetch clock (after a tick or RUN): no tick, see pc_n / ins above
+  wire        tick = run & en & ~fhold & (acc_inc >= period);
 
   // ---------------- next state (one tick) ----------------
   reg [7:0]  stk0_n, stk1_n, run_cnt_n, isc_n;
@@ -423,7 +430,7 @@ module hermes_engine (
       c_lut0 <= 0; c_lut1 <= 0; c_lutx <= 0; c_pccfg <= 0; c_rxlink <= 0; c_vpsel <= 0;
       pc <= 0; stk0 <= 0; stk1 <= 0; sp <= 0; sr <= 0; c0 <= 0; c1 <= 0; crc <= 0; crc_en <= 0;
       nrzi_level <= 0; last <= 0; half <= 1'b1; cerr <= 0; run_cnt <= 0; isc <= 0; orem <= 0;
-      dly <= 0; vpprev <= 0; acc <= 0;
+      dly <= 0; vpprev <= 0; acc <= 0; fhold <= 1'b0;
       dout <= 0; doe <= 0; s0 <= 0; s1 <= 0; flag <= 0; irq <= 0; ovf <= 0;
     end else begin
       // engine state (only changes when ticking)
@@ -437,6 +444,8 @@ module hermes_engine (
       end
       pc <= pc_n;
       if (run && en) acc <= tick ? acc_inc - period : acc_inc;
+      if (run_start) fhold <= 1'b1;
+      else if (run && en) fhold <= tick;
       // bus writes (after the engine, like the model's host link)
       if (cfg_we) begin
         case (cfg_addr)
@@ -467,7 +476,7 @@ module hermes_engine (
       if (run_start) begin
         dly <= 0; sp <= 0; orem <= 0; isc <= 0;
         nrzi_level <= c_coder[3]; run_cnt <= 0; last <= c_coder[3]; half <= 1'b1; cerr <= 0;
-        acc <= period - 25'd256;
+        acc <= period - 25'd512;   // first tick on the second clock after RUN
       end
     end
   end

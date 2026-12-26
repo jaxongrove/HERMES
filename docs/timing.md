@@ -2,6 +2,8 @@
 
 **Result: every timing check is met at 60 MHz in all three IHP SG13CMOS5L corners (the Tiny Tapeout shuttle PDK)**, with the SRAM macros' own timing models. The worst case (slow corner) leaves 3.7 ns of a 16.7 ns cycle with no wire load. With pessimistic statistical wire loads it leaves 0.7–1.3 ns. The remaining hold and fanout items are what the Tiny Tapeout / LibreLane flow repairs automatically after clock-tree synthesis. These are pre-layout numbers; the real check is the post-route STA from the first TT hardening run ([WIP W19](../WIP.md)).
 
+**v0.5 (2-clock fetch, Dec 26):** post-route STA of the v0.4 layout (LibreLane, Metal1 routing allowed, RCX parasitics) met 60 MHz at typical (+4.6 ns, 82 MHz) and fast (+8.3 ns) but missed the slow corner (1.08 V, 125 °C) by 3.2 ns (49.6 MHz). 332 of the 342 failing endpoints started at an SRAM output: the macro's access time is 5.6 ns there, and decode, condition, next PC and state update had to follow in the same cycle over long, weakly driven wires. v0.5 latches the SRAM word into an instruction register and executes from it (ISA section 8), so the SRAM access and the execute logic each get a full cycle; the price is a 2-clock minimum tick. The other 10 violators run from the host-link address register through the global config read mux (−3.2 ns worst); see W19.
+
 **v0.4 (3 engines, Dec 21):** re-run on the 3-engine netlist; the engine paths are unchanged, so the slack barely moves. Slow corner reg→reg: +3.78 ns (no wire load), +1.30 ns (10k), +0.79 ns (30k); to SRAM: +4.77 / +2.25 / +1.72 ns. Typ and fast are within 0.1 ns of the table below. Hold on SRAM data-in is −0.31 to −0.72 ns, left to the flow's post-CTS repair as before. The tables below are the v0.3.1 (4-engine) run.
 
 Reproduce with `make sta` (it needs OpenSTA; `synth/build_opensta.sh` builds it). The summary goes to `build/synth/sta_summary.txt`.
@@ -39,7 +41,7 @@ Equivalent maximum clock (slow corner, no wire): about 77 MHz. Typical corner: a
 
 ## What limits the clock
 
-The critical path is the instruction fetch loop, which is the architecture's 1-instruction-per-clock contract:
+Up to v0.4 the critical path was the instruction fetch loop, the old 1-instruction-per-clock contract (v0.5 splits it with an instruction register, see above):
 
 SRAM clk→Q (**5.3 ns slow** / 3.1 ns typ) → instruction decode → condition mux (32 sources + LUTs, precomputed from registered state) → stall / replay decision → state-register enables (PC, counters, CRC, call stack, FIFO levels) and the next PC → SRAM address.
 

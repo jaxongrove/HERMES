@@ -51,6 +51,9 @@ enum pe_cfg {
 #define PE_A_PINCFG 0x0010 /* .. 0x001e */
 #define PE_A_ENG(e) (0x0100u * ((e) + 1))
 #define PE_A_UC(e) (0x1000u + 0x100u * (e))
-#define PE_ID_VALUE 0x48524D04u /* "HRM" v4 */
+#define PE_ID_VALUE 0x48524D05u /* "HRM" v5 */
+/* Minimum tick period in 1/256 clocks (v0.5: 2 clocks; the RTL latches each
+ * instruction from the SRAM one clock before it executes). */
+#define PE_MIN_PERIOD 512u
 
 #endif

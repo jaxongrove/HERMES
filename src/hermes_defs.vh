@@ -13,5 +13,5 @@ localparam CFG_DIV = 5'h00, CFG_SHIFT = 5'h01, CFG_CODER = 5'h02, CFG_CRCPOLY = 
            CFG_MATCH = 5'h08, CFG_MMASK = 5'h09, CFG_R0 = 5'h0A, CFG_R1 = 5'h0B,
            CFG_LUT0 = 5'h0C, CFG_LUT1 = 5'h0D, CFG_LUTX = 5'h0E, CFG_PCCFG = 5'h0F,
            CFG_FIFOCFG = 5'h10, CFG_VPSEL = 5'h11;
-localparam [31:0] HERMES_ID = 32'h48524D04;
+localparam [31:0] HERMES_ID = 32'h48524D05;
 /* verilator lint_on UNUSEDPARAM */

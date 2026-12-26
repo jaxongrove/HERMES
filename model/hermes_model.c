@@ -251,8 +251,9 @@ static void engine_init_run(pe_engine_t *E) {
   E->isc = 0;
   coder_sync(E);
   uint32_t period = ((E->cfg[CFG_DIV] >> 8) & 0xffff) * 256 + (E->cfg[CFG_DIV] & 0xff);
-  if (period < 256) period = 256;
-  E->acc = period - 256; /* first clock after RUN is a tick */
+  if (period < PE_MIN_PERIOD) period = PE_MIN_PERIOD;
+  E->acc = period - PE_MIN_PERIOD; /* second clock after RUN is the first tick (instruction fetch) */
+  E->fhold = 1;
 }
 
 static uint8_t seq_pc(const pe_engine_t *E) {
@@ -473,9 +474,13 @@ void pe_clock(pe_chip_t *c, uint8_t ui_in, uint8_t uio_ext) {
     pe_engine_t *E = &c->e[i];
     if (!((c->run >> i) & 1)) continue;
     uint32_t period = ((E->cfg[CFG_DIV] >> 8) & 0xffff) * 256 + (E->cfg[CFG_DIV] & 0xff);
-    if (period < 256) period = 256;
+    if (period < PE_MIN_PERIOD) period = PE_MIN_PERIOD;
     E->acc += 256;
-    if (E->acc >= period) { E->acc -= period; engine_tick(c, i); }
+    /* The clock after a tick fetches the next instruction, so a tick that falls due then
+       (only possible after a DIV write while running) waits one clock. */
+    int tick = E->acc >= period && !E->fhold;
+    E->fhold = (uint8_t)tick;
+    if (tick) { E->acc -= period; engine_tick(c, i); }
   }
   /* The host link acts on the same clock edge as the engines, so it sees start-of-clock
      state (snapshots) exactly like the RTL's single-edge register updates. */

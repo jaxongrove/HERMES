@@ -65,6 +65,13 @@ TB_UNUSED static void tb_run(pe_chip_t *c, int n, uint8_t ui, uint8_t uio_ext) {
     pe_clock(c, u, x);
   }
 }
+/* Run until engine e has ticked n more times (n clocks of the v0.3/v0.4 one-tick-per-clock
+ * default; v0.5 ticks are at least 2 clocks apart). A stopped engine just runs n clocks. */
+TB_UNUSED static void tb_ticks(pe_chip_t *c, int e, int n, uint8_t ui, uint8_t uio_ext) {
+  if (!((c->run >> e) & 1)) { tb_run(c, n, ui, uio_ext); return; }
+  uint32_t t0 = c->e[e].ticks;
+  for (int guard = 4 * n + 8; (int)(c->e[e].ticks - t0) < n && guard > 0; guard--) tb_run(c, 1, ui, uio_ext);
+}
 TB_UNUSED static void tb_start(pe_chip_t *c, uint8_t run_mask, uint8_t go_mask) {
   pe_write(c, PE_A_CTRL, (uint32_t)(run_mask | go_mask << 4));
 }

@@ -30,6 +30,7 @@ typedef struct {
   pe_fifo_t txf, rxf;
   /* divider */
   uint32_t acc;
+  uint8_t fhold; /* 1 on the clock after a tick or RUN (instruction fetch): no tick then */
   /* stats / debug */
   uint64_t ticks, stalls, replays;
 } pe_engine_t;

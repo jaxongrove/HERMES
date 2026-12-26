@@ -159,7 +159,7 @@ module tb_tt;
     clocks(10);
 
     hl_read1(16'h0000, r);
-    check(r == 32'h48524D04, "ID register over SPI");
+    check(r == 32'h48524D05, "ID register over SPI");
 
     hl_write1(16'h0010, 32'h180);       // uo_out[0] = E0 DOUT, idle high
     hl_read1(16'h0010, r);

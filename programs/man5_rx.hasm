@@ -1,7 +1,8 @@
-; 10 Mbit/s Manchester receiver in microcode. tick = clk (60 MHz) = 6 ticks per bit.
+; 5 Mbit/s Manchester receiver in microcode. tick = 2 clk (30 MHz at a 60 MHz clock) = 6 ticks per bit.
+; (v0.4 ran this at tick = clk for 10 Mbit/s; v0.5 has a 2-clock minimum tick.)
 ; Locks on the 1010... preamble (only mid-bit edges), hunts for SFD 0xD5, then autopushes
 ; R0 payload bits as bytes (the loop test follows the decrement). VP0 = line.
-.cfg div int=1
+.cfg div int=2
 .cfg shift dir=lsb w=8 autopush=1
 .cfg match v=0xD5000000
 .cfg mmask v=0xFF000000

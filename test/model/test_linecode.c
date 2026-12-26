@@ -1,6 +1,7 @@
 /* test_linecode.c - golden-model experiments for the ISA v0.2 open questions.
  *  1. Flow: waitn, 4-way disp on LUTs, 2-level call/ret.
- *  2. 10 Mbit/s Manchester at 60 MHz: microcode RX with +/-1 clock edge jitter and TX clock offset.
+ *  2. 5 Mbit/s Manchester at 60 MHz (v0.5: 2-clock minimum tick): microcode RX with edge jitter
+ *     of up to one RX tick (2 clocks) and TX clock offset.
  *  3. USB-LS style NRZI + bit stuffing + CRC16, checked by an independent pin-level decoder. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,11 +48,11 @@ static void test_flow(void) {
   printf("flow: waitn / disp / call-ret checked for 4 dispatch values\n");
 }
 
-/* ---------------- 2. Manchester 10 Mbit/s ---------------- */
+/* ---------------- 2. Manchester 5 Mbit/s ---------------- */
 static int manchester_run(int tx_frac_int, int tx_frac, int jitter, unsigned seed) {
   pe_chip_t c;
   pe_reset(&c);
-  if (pe_load_image(&c, 0, "build/man10_tx.img") || pe_load_image(&c, 1, "build/man10_rx.img")) return -1;
+  if (pe_load_image(&c, 0, "build/man5_tx.img") || pe_load_image(&c, 1, "build/man5_rx.img")) return -1;
   enum { PRE = 7, PAY = 64 };
   uint8_t frame[PRE + 1 + PAY], got[PAY];
   srand(seed);
@@ -66,12 +67,12 @@ static int manchester_run(int tx_frac_int, int tx_frac, int jitter, unsigned see
   pe_write(&c, PE_A_CTRL, 0x3 | 0x10);
   int sent = 0, rcvd = 0;
   int line_in = 0, pending = -1, pend_val = 0, prev_tx = 0;
-  for (long cyc = 0; cyc < 20000 && !c.e[1].irq; cyc++) {
+  for (long cyc = 0; cyc < 40000 && !c.e[1].irq; cyc++) {
     while (sent < (int)sizeof frame && !txf_full(&c, 0)) pe_write(&c, PE_A_ENG(0) + CFG_FIFO, frame[sent++]);
     while (rcvd < PAY && rxf_avail(&c, 1)) got[rcvd++] = (uint8_t)pe_read(&c, PE_A_ENG(1) + CFG_FIFO);
     pe_clock(&c, (uint8_t)line_in, 0);
     int tx = c.uo_out & 1;
-    if (tx != prev_tx) { /* schedule the edge 0 or 1 clocks later */
+    if (tx != prev_tx) { /* schedule the edge 0..jitter clocks later */
       pending = jitter ? rand() % (jitter + 1) : 0;
       pend_val = tx;
       prev_tx = tx;
@@ -90,12 +91,12 @@ static void test_manchester(void) {
      Row 0 is the requirement (must pass); the others measure margin and are reported only.
      A fractional TX divider adds a whole-clock step to some half-bits, i.e. one more clock of jitter. */
   struct { int i, f, j; const char *name; } cfg[] = {
-      {3, 0, 1, "0..1 clk jitter"}, {3, 0, 2, "0..2 clk jitter"},
-      {3, 1, 1, "0..1 jitter + TX frac div"}, {2, 255, 1, "0..1 jitter + TX frac div (fast)"}};
+      {6, 0, 2, "0..2 clk jitter"}, {6, 0, 4, "0..4 clk jitter"},
+      {6, 2, 2, "0..2 jitter + TX frac div"}, {5, 254, 2, "0..2 jitter + TX frac div (fast)"}};
   for (unsigned k = 0; k < sizeof cfg / sizeof cfg[0]; k++) {
     int bad = 0;
     for (unsigned seed = 1; seed <= 50; seed++) bad += manchester_run(cfg[k].i, cfg[k].f, cfg[k].j, seed) != 0;
-    printf("manchester 10M @60MHz, %-34s %2d/50 frames failed%s\n", cfg[k].name, bad, k ? " (margin probe)" : "");
+    printf("manchester 5M @60MHz, %-35s %2d/50 frames failed%s\n", cfg[k].name, bad, k ? " (margin probe)" : "");
     if (k == 0) CHECK(bad == 0, "manchester %s: %d frames failed", cfg[k].name, bad);
   }
 }

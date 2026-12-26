@@ -25,7 +25,7 @@ static void test_fifo(void) {
   CHECK(tb_txf_full(&C, 0), "TXF full status");
   CHECK(pe_read(&C, PE_A_ENG(0) + CFG_FIFO) == 0, "read of empty RXF returns 0");
   tb_start(&C, 1, 0);
-  tb_run(&C, 20, 0, 0);
+  tb_ticks(&C, 0, 20, 0, 0);
   CHECK(E0->rxf.n == 4, "RXF got 4 words, n=%d", E0->rxf.n);
   for (int i = 0; i < 4; i++) {
     uint32_t v = pe_read(&C, PE_A_ENG(0) + CFG_FIFO);
@@ -41,7 +41,7 @@ static void pull_into_sr(uint32_t shift, uint32_t data) {
   tb_cfg(&C, 0, CFG_SHIFT, shift);
   pe_write(&C, PE_A_ENG(0) + CFG_FIFO, data);
   tb_start(&C, 1, 0);
-  tb_run(&C, 2, 0, 0);
+  tb_ticks(&C, 0, 2, 0, 0);
 }
 
 static void test_shift(void) {
@@ -63,9 +63,9 @@ static void test_shift(void) {
     tb_cfg(&C, 0, CFG_SHIFT, shcfg(lsb, 8, 0, 0, 0, 0, 0, 0));
     pe_write(&C, PE_A_ENG(0) + CFG_FIFO, 0xB4); /* 1011 0100 */
     tb_start(&C, 1, 0);
-    tb_run(&C, 1, 0, 0);
+    tb_ticks(&C, 0, 1, 0, 0);
     int got = 0;
-    for (int i = 0; i < 8; i++) { tb_run(&C, 1, 0, 0); got = got << 1 | E0->dout; }
+    for (int i = 0; i < 8; i++) { tb_ticks(&C, 0, 1, 0, 0); got = got << 1 | E0->dout; }
     int want = lsb ? 0x2D : 0xB4; /* LSB-first sends the byte reversed */
     CHECK(got == want, "out order lsb=%d: got %02x want %02x", lsb, got, want);
   }
@@ -79,6 +79,7 @@ static void test_shift(void) {
     const int bits[4] = {1, 1, 0, 1};
     tb_run(&C, 4, (uint8_t)bits[0], 0);
     tb_start(&C, 1, 0);
+    tb_run(&C, 1, (uint8_t)bits[0], 0); /* v0.5: the first tick is on the second clock after RUN */
     for (int i = 0; i < 4; i++) { /* tick at clocks 0,8,16,..; input valid for the whole period */
       tb_run(&C, 4, (uint8_t)bits[i], 0);
       tb_run(&C, 4, (uint8_t)(i < 3 ? bits[i + 1] : 0), 0);
@@ -92,9 +93,9 @@ static void test_shift(void) {
     const uint32_t p[] = {ENC(0, 0, 0xC0, 0, SH_LDI, 0, 0, 0), ENC(0, 0, 0, PIN_DRIVE, SH_XFER, 0, 0, 0), I_JMP(2)};
     setup(p, 3);
     tb_cfg(&C, 0, CFG_SHIFT, shcfg(0, 8, 0, 0, 0, 0, 0, 0));
-    tb_run(&C, 4, 1, 0);
+    tb_ticks(&C, 0, 4, 1, 0);
     tb_start(&C, 1, 0);
-    tb_run(&C, 3, 1, 0);
+    tb_ticks(&C, 0, 3, 1, 0);
     CHECK(E0->dout == 1 && E0->sr == 0x80000001u, "xfer: dout=%d SR=%08x", E0->dout, E0->sr);
   }
   {
@@ -102,9 +103,9 @@ static void test_shift(void) {
                           ENC(0, 0, 0, 0, SH_IN, 0, 0, 0), I_JMP(3)};
     setup(p, 4);
     tb_cfg(&C, 0, CFG_SHIFT, shcfg(0, 8, 1, 0, 0, 0, 0, 1)); /* split, fill=1 */
-    tb_run(&C, 4, 0, 0);
+    tb_ticks(&C, 0, 4, 0, 0);
     tb_start(&C, 1, 0);
-    tb_run(&C, 4, 0, 0);
+    tb_ticks(&C, 0, 4, 0, 0);
     /* ldi 0x40 (fill 1) -> 0x40FFFFFF; out -> 0x81FFFFFF; split in 0 overwrites bit 0 -> 0x81FFFFFE */
     CHECK(E0->sr == 0x81FFFFFEu && E0->dout == 0, "split in: SR=%08x dout=%d", E0->sr, E0->dout);
   }
@@ -114,7 +115,7 @@ static void test_shift(void) {
     setup(p, 2);
     tb_cfg(&C, 0, CFG_SHIFT, shcfg(1, 16, 1, 0, 0, 0, 0, 0));
     tb_start(&C, 1, 0);
-    tb_run(&C, 1, 0, 0);
+    tb_ticks(&C, 0, 1, 0, 0);
     CHECK(E0->sr == 0xFFFFFF5Au, "ldi LSB-first fill=1: %08x", E0->sr);
   }
   {
@@ -124,7 +125,7 @@ static void test_shift(void) {
       tb_cfg(&C, 0, CFG_SHIFT, shcfg(lsb, 12, 0, 0, 0, 0, 0, 0));
       pe_write(&C, PE_A_ENG(0) + CFG_FIFO, 0xABC);
       tb_start(&C, 1, 0);
-      tb_run(&C, 3, 0, 0);
+      tb_ticks(&C, 0, 3, 0, 0);
       uint32_t v = pe_read(&C, PE_A_ENG(0) + CFG_FIFO);
       /* pull justifies for sending, push extracts the received end, so they differ (WIP W13) */
       uint32_t want = lsb ? 0x000u : 0x000u;
@@ -152,7 +153,7 @@ static void test_counters(void) {
   uint16_t want0[] = {2, 2, 1, 0, 0xffff, 0xffff, 0xffff, 0xBEEF};
   uint16_t want1[] = {0, 0x1234, 0x1233, 0x1233, 0x1233, 0x1232, 9, 9};
   for (int i = 0; i < 8; i++) {
-    tb_run(&C, 1, 0, 0);
+    tb_ticks(&C, 0, 1, 0, 0);
     CHECK(E0->c0 == want0[i] && E0->c1 == want1[i], "counter step %d: c0=%04x c1=%04x", i, E0->c0, E0->c1);
   }
 }
@@ -192,7 +193,7 @@ static void run_crc_engine(const crcdef_t *d, const uint8_t *msg, int n) {
   int sent = 0;
   for (int i = 0; i < n * 8 + 10; i++) {
     while (sent < n && !tb_txf_full(&C, 0)) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, msg[sent++]);
-    pe_clock(&C, 0, 0);
+    tb_ticks(&C, 0, 1, 0, 0);
   }
 }
 
@@ -236,7 +237,7 @@ static void test_crc(void) {
 }
 
 /* ======================= line coder ======================= */
-/* send bytes with out (1 bit per clock, optional delay), capture DOUT each clock */
+/* send bytes with out (1 bit per tick, optional delay), capture DOUT each tick */
 static int send_capture(uint32_t coder, int lsb, const uint8_t *msg, int n, int dly, int *wire, int maxw) {
   const uint32_t p[] = {ENC(0, 0, 0, 0, 0, CT_RLD0, AX_CSYNC, 0), ENC(FL_JNC, CD_C0Z, 1, PIN_DRIVE, SH_OUT, CT_DEC0, 0, (uint32_t)dly), I_JMP(2)};
   setup(p, 3);
@@ -249,8 +250,8 @@ static int send_capture(uint32_t coder, int lsb, const uint8_t *msg, int n, int 
     while (sent < n && !tb_txf_full(&C, 0)) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, msg[sent++]);
     int pcb = E0->pc, db = E0->dly;
     if (pcb == 2 && db == 0) break;
-    pe_clock(&C, 0, 0);
-    if (pcb == 1 || (pcb == 2 && db > 0)) wire[nw++] = E0->dout; /* clocks belonging to the bit loop */
+    tb_ticks(&C, 0, 1, 0, 0);
+    if (pcb == 1 || (pcb == 2 && db > 0)) wire[nw++] = E0->dout; /* ticks belonging to the bit loop */
   }
   return nw;
 }
@@ -295,7 +296,7 @@ static void test_coder(void) {
     int nw = send_capture(codercfg(0, 0, 1, 1, 6, 0), 0, m, 2, 1, wire, 512);
     int ok = nw == 2 * 17;
     for (int i = 0; ok && i < nw; i += 2) ok = wire[i] == wire[i + 1];
-    CHECK(ok, "stuff replay with delay: %d clocks, want 34, all bits 2 clocks", nw);
+    CHECK(ok, "stuff replay with delay: %d ticks, want 34, all bits 2 ticks", nw);
   }
   /* Manchester: bit b -> (b^inv, !(b^inv)) over two ticks with out [1]; INV on NRZ */
   {
@@ -323,7 +324,7 @@ static void test_coder(void) {
     /* a pad value at clock k is used by a tick at clock k+2; ticks at 0 (csync), 4, 8, ... */
     tb_run(&C, 4, (uint8_t)w[0], 0);
     tb_start(&C, 1, 0);
-    tb_run(&C, 6, (uint8_t)w[0], 0);
+    tb_run(&C, 7, (uint8_t)w[0], 0); /* v0.5: +1 clock, the first tick is on the second clock after RUN */
     for (int i = 1; i < nwv; i++) tb_run(&C, 4, (uint8_t)w[i], 0);
     tb_run(&C, 8, 1, 0);
     CHECK(E0->rxf.n == 2 && E0->rxf.d[0] == 0xFF && E0->rxf.d[1] == 0xFF && E0->cerr == 0,
@@ -345,12 +346,12 @@ static int cond_true(int cond) {
 }
 static int eval_cond(int cond, uint8_t ui) {
   cond_true(cond);
-  tb_run(&C, 3, ui, 0); /* settle synchronisers */
+  tb_ticks(&C, 0, 3, ui, 0); /* settle synchronisers */
   C.run = 0;
   tb_start(&C, (uint8_t)(1 | (C.run & 0xe)), C.go);
   C.e[0].flag = 0;
   C.e[0].vpprev = 0;
-  tb_run(&C, 3, ui, 0);
+  tb_ticks(&C, 0, 3, ui, 0);
   return C.e[0].flag;
 }
 
@@ -389,26 +390,26 @@ static void test_conditions(void) {
   tb_cfg(&C, 0, CFG_MMASK, 0x00FF0000);
   C.e[0].sr = 0x12AB3456;
   cond_true(CD_MATCH);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x12AB3456; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x12AB3456; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 1, "match true");
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x12AC3456; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x12AC3456; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 0, "match false");
   cond_true(CD_SRMSB);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x80000000; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x80000000; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 1, "srmsb");
   cond_true(CD_SRLSB);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x80000000; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].sr = 0x80000000; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 0, "srlsb");
   cond_true(CD_C1Z);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].c1 = 0; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].c1 = 0; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 1, "c1z");
   tb_cfg(&C, 0, CFG_CRCCFG, 7);
   tb_cfg(&C, 0, CFG_CRCRES, 0x1C5);
   cond_true(CD_CRCOK);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].crc = 0xC5; C.e[0].flag = 0; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].crc = 0xC5; C.e[0].flag = 0; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 1, "crcok compares only WIDTH bits");
   cond_true(CD_FLAG);
-  C.run = 0; tb_start(&C, 1, 0); C.e[0].flag = 1; tb_run(&C, 3, 0, 0);
+  C.run = 0; tb_start(&C, 1, 0); C.e[0].flag = 1; tb_ticks(&C, 0, 3, 0, 0);
   CHECK(C.e[0].flag == 1, "flag (own)");
 
   /* edge conditions: e3 true exactly once per change of VP3 */
@@ -417,12 +418,12 @@ static void test_conditions(void) {
     tb_cfg(&C, 0, CFG_VPSEL, 0x76543210);
     const uint32_t p[] = {ENC(FL_WAIT, CD_E0 + 3, 0, 0, 0, CT_DEC1, 0, 0), I_JMP(0)};
     tb_prog(&C, 0, p, 2);
-    tb_run(&C, 3, 0, 0);
+    tb_ticks(&C, 0, 3, 0, 0);
     tb_start(&C, 1, 0);
-    tb_run(&C, 10, 0, 0);
-    tb_run(&C, 10, 8, 0);
-    tb_run(&C, 10, 0, 0);
-    tb_run(&C, 10, 0, 0);
+    tb_ticks(&C, 0, 10, 0, 0);
+    tb_ticks(&C, 0, 10, 8, 0);
+    tb_ticks(&C, 0, 10, 0, 0);
+    tb_ticks(&C, 0, 10, 0, 0);
     CHECK(C.e[0].c1 == 0xfffe, "e3 fired %d times, want 2", (uint16_t)(0 - C.e[0].c1));
   }
 
@@ -474,7 +475,7 @@ static void test_flow(void) {
   tb_prog(&C, 0, p, 31);
   tb_start(&C, 1, 0);
   int trace[12];
-  for (int i = 0; i < 12; i++) { tb_run(&C, 1, 0, 0); trace[i] = C.e[0].pc; }
+  for (int i = 0; i < 12; i++) { tb_ticks(&C, 0, 1, 0, 0); trace[i] = C.e[0].pc; }
   /* 0->10->20->30->21(ret pops 11?) : stack ring holds {21 (slot0 overwritten), 11...}; expected
      after 3 pushes: slots = [21 at sp=2->slot0? ] verify the documented ring behaviour */
   CHECK(trace[0] == 10 && trace[1] == 20 && trace[2] == 30 && trace[3] == 21 && trace[4] == 11 && trace[5] == 21,
@@ -486,7 +487,7 @@ static void test_flow(void) {
   tb_cfg(&C, 0, CFG_PCCFG, 5u | 5u << 8 | 7u << 16 | 1u << 24);
   tb_start(&C, 1, 0);
   int seq[8];
-  for (int i = 0; i < 8; i++) { seq[i] = C.e[0].pc; tb_run(&C, 1, 0, 0); }
+  for (int i = 0; i < 8; i++) { seq[i] = C.e[0].pc; tb_ticks(&C, 0, 1, 0, 0); }
   CHECK(seq[0] == 5 && seq[1] == 6 && seq[2] == 7 && seq[3] == 5 && seq[4] == 6, "wrap 5..7: %d %d %d %d %d", seq[0], seq[1], seq[2], seq[3], seq[4]);
 
   /* sequential from 255 goes to 0; reserved FLOW 7 is sequential */
@@ -494,7 +495,7 @@ static void test_flow(void) {
   C.e[0].uc[255] = ENC(FL_RSVD, 0, 42, 0, 0, 0, 0, 0);
   tb_cfg(&C, 0, CFG_PCCFG, 255);
   tb_start(&C, 1, 0);
-  tb_run(&C, 1, 0, 0);
+  tb_ticks(&C, 0, 1, 0, 0);
   CHECK(C.e[0].pc == 0, "pc 255 -> 0 with reserved flow: pc=%d", C.e[0].pc);
 
   /* jc / jnc both polarities */
@@ -502,7 +503,7 @@ static void test_flow(void) {
   C.e[0].uc[0] = ENC(FL_JNC, CD_ONE, 9, 0, 0, 0, 0, 0); /* never taken */
   C.e[0].uc[1] = ENC(FL_JC, CD_ONE, 7, 0, 0, 0, 0, 0);  /* taken */
   tb_start(&C, 1, 0);
-  tb_run(&C, 2, 0, 0);
+  tb_ticks(&C, 0, 2, 0, 0);
   CHECK(C.e[0].pc == 7, "jnc not taken, jc taken: pc=%d", C.e[0].pc);
 }
 
@@ -519,7 +520,7 @@ static void test_pins_delay(void) {
   tb_start(&C, 1, 0);
   char got[16] = {0};
   for (int i = 0; i < 10; i++) {
-    tb_run(&C, 1, 0, 0);
+    tb_ticks(&C, 0, 1, 0, 0);
     got[i] = (char)('0' + (C.e[0].s1 << 2 | C.e[0].s0 << 1 | C.e[0].doe));
   }
   /* s1s0doe: 7777 33 2 4 4 4 */
@@ -530,15 +531,17 @@ static void test_pins_delay(void) {
 /* ======================= divider ======================= */
 static void test_divider(void) {
   const uint32_t p[] = {ENC(FL_JMP, 0, 0, 0, 0, CT_DEC0, 0, 0)};
-  struct { uint32_t i, f; int clocks, want; } cs[] = {{0, 0, 100, 100}, {1, 0, 100, 100}, {5, 128, 1100, 200}, {3, 85, 3332, 1000}, {16, 0, 160, 10}};
+  struct { uint32_t i, f; int clocks, want; } cs[] = {{0, 0, 100, 50}, {1, 0, 100, 50}, {2, 0, 100, 50}, {5, 128, 1100, 200}, {3, 85, 3332, 1000}, {16, 0, 160, 10}};
   for (unsigned k = 0; k < sizeof cs / sizeof cs[0]; k++) {
     pe_reset(&C);
     tb_prog(&C, 0, p, 1);
     tb_cfg(&C, 0, CFG_DIV, cs[k].i << 8 | cs[k].f);
     tb_start(&C, 1, 0);
     tb_run(&C, 1, 0, 0);
-    CHECK(C.e[0].ticks == 1, "div %u.%u: first clock after RUN ticks", cs[k].i, cs[k].f);
-    tb_run(&C, cs[k].clocks - 1, 0, 0);
+    CHECK(C.e[0].ticks == 0, "div %u.%u: no tick on the fetch clock after RUN", cs[k].i, cs[k].f);
+    tb_run(&C, 1, 0, 0);
+    CHECK(C.e[0].ticks == 1, "div %u.%u: second clock after RUN ticks", cs[k].i, cs[k].f);
+    tb_run(&C, cs[k].clocks - 2, 0, 0);
     int t = (int)C.e[0].ticks;
     CHECK(abs(t - cs[k].want) <= 1, "div %u+%u/256: %d ticks in %d clocks, want %d", cs[k].i, cs[k].f, t, cs[k].clocks, cs[k].want);
   }
@@ -554,10 +557,10 @@ static void test_auto(void) {
   for (int i = 0; i < 3; i++) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, (uint32_t)(0xC3 ^ i * 0x11));
   tb_start(&C, 1, 0);
   uint32_t bits = 0;
-  for (int i = 0; i < 24; i++) { tb_run(&C, 1, 0, 0); bits = bits << 1 | C.e[0].dout; }
+  for (int i = 0; i < 24; i++) { tb_ticks(&C, 0, 1, 0, 0); bits = bits << 1 | C.e[0].dout; }
   CHECK(bits == (0xC3u << 16 | 0xD2u << 8 | 0xE1u), "autopull stream %06x", bits);
   CHECK(C.e[0].stalls == 0, "no stalls while data available");
-  tb_run(&C, 5, 0, 0);
+  tb_ticks(&C, 0, 5, 0, 0);
   CHECK(C.e[0].stalls == 5, "autopull stalls when TXF empty (%llu)", (unsigned long long)C.e[0].stalls);
 
   /* autopush: W=4, in from constant 1 -> pushes 0xF every 4 ticks; overflow after 4 words */
@@ -565,11 +568,11 @@ static void test_auto(void) {
   const uint32_t q[] = {ENC(FL_JMP, 0, 0, 0, SH_IN, 0, 0, 0)};
   tb_prog(&C, 0, q, 1);
   tb_cfg(&C, 0, CFG_SHIFT, shcfg(0, 4, 0, 0, 0, 0, 1, 0));
-  tb_run(&C, 3, 1, 0);
+  tb_ticks(&C, 0, 3, 1, 0);
   tb_start(&C, 1, 0);
-  tb_run(&C, 16, 1, 0);
+  tb_ticks(&C, 0, 16, 1, 0);
   CHECK(C.e[0].rxf.n == 4 && C.e[0].rxf.d[0] == 0xF && !C.e[0].ovf, "autopush 4 words, n=%d", C.e[0].rxf.n);
-  tb_run(&C, 4, 1, 0);
+  tb_ticks(&C, 0, 4, 1, 0);
   CHECK(C.e[0].ovf && (pe_read(&C, PE_A_STATUS) >> 16 & 1), "OVF set when RXF full");
   pe_write(&C, PE_A_IRQCLR, 1u << 16);
   CHECK(!C.e[0].ovf, "IRQCLR clears OVF");
@@ -583,13 +586,13 @@ static void test_aux_run(void) {
   tb_prog(&C, 0, p, 5);
   tb_cfg(&C, 0, CFG_SHIFT, shcfg(1, 8, 0, 0, 0, 0, 0, 0));
   tb_start(&C, 1, 0);
-  tb_run(&C, 1, 0, 0);
+  tb_ticks(&C, 0, 1, 0, 0);
   CHECK(C.e[0].flag == 1, "fset");
-  tb_run(&C, 1, 0, 0);
+  tb_ticks(&C, 0, 1, 0, 0);
   CHECK(pe_read(&C, PE_A_ENG(0) + CFG_MATCH) == 0x77, "movm -> MATCH readable by host");
-  tb_run(&C, 1, 0, 0);
+  tb_ticks(&C, 0, 1, 0, 0);
   CHECK((pe_read(&C, PE_A_STATUS) & 1) == 1, "irq status");
-  tb_run(&C, 1, 0, 0);
+  tb_ticks(&C, 0, 1, 0, 0);
   CHECK(C.e[0].flag == 0, "fclr");
   pe_write(&C, PE_A_IRQCLR, 1);
   CHECK((pe_read(&C, PE_A_STATUS) & 1) == 0, "irq cleared");
@@ -618,7 +621,7 @@ static void test_aux_run(void) {
   /* stopped engines do not tick */
   tb_start(&C, 0, 0);
   uint64_t t = C.e[0].ticks;
-  tb_run(&C, 10, 0, 0);
+  tb_ticks(&C, 0, 10, 0, 0);
   CHECK(C.e[0].ticks == t, "stopped engine does not tick");
 }
 

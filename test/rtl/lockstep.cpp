@@ -177,6 +177,7 @@ static void compare(LS *l, const pe_chip_t *c) {
     ECMP("vpprev", E->vpprev, e->vpprev);
     ECMP("irq", E->irq, e->irq);
     ECMP("acc", E->acc, e->acc);
+    ECMP("fhold", E->fhold, e->fhold);
     ECMP("txf.n", E->txf.n, e->u_txf__DOT__n);
     ECMP("rxf.n", E->rxf.n, e->u_rxf__DOT__n);
     for (int k = 0; k < E->txf.n; k++) {
@@ -237,6 +238,7 @@ static void sync_pokes(LS *l, pe_chip_t *c) {
         any = fix_q = 1;
       }
     POKE(e[i].acc, e->acc);
+    POKE(e[i].fhold, e->fhold);
     if (memcmp(&c->e[i].txf, &s->e[i].txf, sizeof(pe_fifo_t))) {
       e->u_txf__DOT__rd = (uint8_t)c->e[i].txf.rd; e->u_txf__DOT__n = (uint8_t)c->e[i].txf.n;
       for (int k = 0; k < PE_FIFO_DEPTH; k++) e->u_txf__DOT__mem[k] = c->e[i].txf.d[k];
@@ -247,7 +249,7 @@ static void sync_pokes(LS *l, pe_chip_t *c) {
       for (int k = 0; k < PE_FIFO_DEPTH; k++) e->u_rxf__DOT__mem[k] = c->e[i].rxf.d[k];
       s->e[i].rxf = c->e[i].rxf; any = 1;
     }
-    if (fix_q) e->u_uc__DOT__q = e->u_uc__DOT__mem[e->pc];
+    if (fix_q) e->u_uc__DOT__q = e->ins = e->u_uc__DOT__mem[e->pc];
   }
 #undef POKE
   pe_chip_t a = *c, b = *s;

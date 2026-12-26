@@ -81,8 +81,9 @@ static void test_sync(void) {
     pe_clock(&C, 1, 0); /* pad high from this edge on */
     if (C.e[0].flag && k < 0) k = i;
   }
-  /* edge 0 samples the pad, edge 1 moves it to sync2, edge 2 'wait' completes, edge 3 fset */
-  CHECK(k == 3, "pad->state latency: flag set at edge %d after the pad changed, want 3", k);
+  /* edge 0 samples the pad, edge 1 moves it to sync2, edge 2 'wait' completes (a tick: ticks
+     are on even clocks after RUN with the 2-clock minimum period), edge 4 is the next tick: fset */
+  CHECK(k == 4, "pad->state latency: flag set at edge %d after the pad changed, want 4", k);
 }
 
 /* ======================= VP selection & uio readback ======================= */
@@ -98,7 +99,7 @@ static void test_vpsel(void) {
       tb_prog(&C, 0, p, 5);
       tb_run(&C, 3, ui, ext);
       tb_start(&C, 1, 0);
-      tb_run(&C, 3, ui, ext);
+      tb_ticks(&C, 0, 3, ui, ext);
       if (C.e[0].flag != lvl) bad++;
     }
   }
@@ -185,9 +186,9 @@ static void test_links(void) {
   tb_cfg(&C, 0, CFG_FIFOCFG, 2);
   for (int i = 0; i < 4; i++) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, (uint32_t)i);
   tb_start(&C, 1, 0);
-  tb_run(&C, 4, 0, 0);
+  tb_ticks(&C, 0, 4, 0, 0);
   for (int i = 0; i < 2; i++) pe_write(&C, PE_A_ENG(0) + CFG_FIFO, 10u + (uint32_t)i);
-  tb_run(&C, 20, 0, 0);
+  tb_ticks(&C, 0, 20, 0, 0);
   CHECK(C.e[1].txf.n == 4 && C.e[0].stalls > 0 && C.e[0].txf.n == 1, "link backpressure: E1.txf=%d E0 stalls=%llu E0.txf=%d",
         C.e[1].txf.n, (unsigned long long)C.e[0].stalls, C.e[0].txf.n);
   /* ring wrap: E2 links into E0 */
@@ -197,7 +198,7 @@ static void test_links(void) {
   tb_cfg(&C, 2, CFG_FIFOCFG, 2);
   pe_write(&C, PE_A_ENG(2) + CFG_FIFO, 0x77);
   tb_start(&C, 4, 0);
-  tb_run(&C, 4, 0, 0);
+  tb_ticks(&C, 2, 4, 0, 0);
   CHECK(C.e[0].txf.n == 1 && C.e[0].txf.d[0] == 0x77, "E2 -> E0 ring link");
   /* engine 3 does not exist: its CTRL bits, registers and microcode are ignored */
   pe_reset(&C);
@@ -219,8 +220,8 @@ static void test_links(void) {
   tb_prog(&C, 2, w_prev, 2);
   tb_start(&C, 0x7, 0);
   int t0 = -1, t2 = -1;
-  for (int i = 0; i < 10; i++) {
-    pe_clock(&C, 0, 0);
+  for (int i = 0; i < 10; i++) { /* tick by tick (all three engines tick on the same clocks) */
+    tb_ticks(&C, 1, 1, 0, 0);
     if (C.e[0].irq && t0 < 0) t0 = i;
     if (C.e[2].irq && t2 < 0) t2 = i;
   }

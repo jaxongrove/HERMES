@@ -6,7 +6,7 @@
 
 HERMES has no UART block, SPI block or I2C block. It has **three small VLIW protocol engines**. Each one has mechanisms instead of protocols: shift, count, match, line-code, CRC and boolean conditions, all driven by a 32-bit micro-instruction every cycle. A new protocol, including one invented after tape-out, is a short microprogram plus a few config registers.
 
-> **Status (Dec 2026):** ISA v0.4 (3 engines; the 4-engine v0.3.1 design did not route on the 8x4 CMOS5L tile). The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`src/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13CMOS5L netlist. All pass. Mutation testing: 22/22 model bugs and 37/37 RTL bugs caught. Synthesis: ~495k µm² including the 3 SRAM macros (345k µm² of cells), and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
+> **Status (Dec 2026):** ISA v0.5 (3 engines, 2-clock instruction fetch; v0.4 hardened and passed the Tiny Tapeout precheck but missed 60 MHz in the slow corner). The C golden model is feature-complete and covered by unit, chip-level, protocol and system testbenches. **The Verilog RTL is complete** (`src/`) and runs **in lockstep with the model**: every model testbench re-runs against the Verilated RTL with the full chip state compared every clock, plus 2M+ clocks of random-program fuzzing, a pin-level Tiny Tapeout test, and a gate-level run on the IHP SG13CMOS5L netlist. All pass. Mutation testing: 22/22 model bugs and 37/37 RTL bugs caught. Synthesis: ~495k µm² including the 3 SRAM macros (345k µm² of cells), and pre-layout STA meets 60 MHz in all IHP corners ([timing report](docs/timing.md)). See the [roadmap](#roadmap).
 
 ---
 
@@ -61,7 +61,7 @@ Every ✅ below passes on the golden model **and** on the RTL in lockstep (same 
 | I2C controller, 100 / 400 kHz, repeated START, clock stretching | ✅ vs independent EEPROM model |
 | I2C target, 7-bit address, read/write, stretches SCL when its FIFOs need the host | ✅ vs independent controller model, and against the on-chip controller |
 | Protocol bridging (e.g. UART → SPI) through engine link FIFOs | ✅ no host in the data path |
-| 10 Mbit/s Manchester (10BASE-T line coding) TX + microcode RX | ✅ on model at 60 MHz with ≤1 clk jitter. Margin work in [WIP W5](WIP.md) |
+| Manchester (10BASE-T line coding): TX up to 10 Mbit/s, microcode RX 5 Mbit/s | ✅ on model at 60 MHz with ≤2 clk jitter. 10 Mbit/s RX needs a 1-clock tick, which v0.5 gave up for timing ([WIP W5](WIP.md)) |
 | USB low-speed line layer (NRZI + bit stuffing + CRC16) | ✅ TX/RX loopback on model, checked by an independent decoder |
 | Up to 3 protocols at once (e.g. full-duplex UART on 2 engines + one SPI/I2C engine) | ✅ concurrent system test |
 | SPI modes 1–3 | 🔜 (same engine, different instruction order) |

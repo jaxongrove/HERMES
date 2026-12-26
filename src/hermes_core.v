@@ -22,7 +22,7 @@ module hermes_core (
     input  wire [31:0] tb_wdata,
     output wire [31:0] tb_rdata
 );
-  localparam [31:0] HERMES_ID = 32'h48524D04; // keep in sync with hermes_defs.vh / model
+  localparam [31:0] HERMES_ID = 32'h48524D05; // keep in sync with hermes_defs.vh / model
   localparam NENG = 3;                          // engines (PE_NUM_ENGINES); engine 3 is absent
 
   wire en = ~tb_frz;

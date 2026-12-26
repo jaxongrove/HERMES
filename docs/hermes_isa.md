@@ -1,6 +1,6 @@
-# HERMES: ISA and architecture spec v0.4 (draft)
+# HERMES: ISA and architecture spec v0.5 (draft)
 
-Status: **draft v0.4**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `src/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
+Status: **draft v0.5**. Everything here can change until the ISA freeze. The C golden model in `model/` implements exactly this document, and the RTL in `src/` is checked against the model cycle by cycle (`docs/verification.md`). If any two disagree, that is a bug. Deferred items live in [`WIP.md`](../WIP.md).
 
 ## 1. Chip overview
 
@@ -18,8 +18,8 @@ Status: **draft v0.4**. Everything here can change until the ISA freeze. The C g
                uo_out[6:0] (7 out), uio[7:0] (8 bidir), ui_in[7:0] readable by engines
 ```
 
-- **3 engines**, each with a private 256 x 32-bit microcode SRAM (IHP SP 256x32 macro). (v0.3 had 4; the fourth did not route on the 8x4 CMOS5L tile, see section 10.) Engines form a ring: E0 → E1 → E2 → E0, so "previous" and "next" wrap modulo 3.
-- An engine executes **one 32-bit VLIW micro-instruction per tick**. A tick comes from a per-engine fractional clock divider: `tick period = DIV_INT + DIV_FRAC/256` clocks, minimum 1.
+- **3 engines**, each with a private 256 x 32-bit microcode SRAM (IHP SP 256x32 macro). (v0.3 had 4; the fourth did not route on the 8x4 CMOS5L tile, see section 10a.) Engines form a ring: E0 → E1 → E2 → E0, so "previous" and "next" wrap modulo 3.
+- An engine executes **one 32-bit VLIW micro-instruction per tick**. A tick comes from a per-engine fractional clock divider: `tick period = DIV_INT + DIV_FRAC/256` clocks, **minimum 2** (v0.5; at a 60 MHz clock an engine runs at most 30 M instructions/s). The first tick after RUN is on the second clock. A tick never falls on the clock right after another tick (that clock fetches the next instruction); if a DIV write while running makes one due there, it waits one clock.
 - Every instruction takes exactly `1 + DELAY` ticks, except when it stalls on a `WAIT` or a blocking FIFO op, or replays because of a stuff bit (section 5). Timing is fully deterministic and statically countable.
 
 ## 2. Engine architectural state
@@ -42,7 +42,7 @@ Status: **draft v0.4**. Everything here can change until the ISA freeze. The C g
 
 | Reg | Offset | Fields |
 |---|---|---|
-| `DIV` | 0x00 | `[23:8]` INT (0 is treated as 1), `[7:0]` FRAC |
+| `DIV` | 0x00 | `[23:8]` INT, `[7:0]` FRAC; a period below 2.0 clocks (INT 0 or 1) is treated as 2.0 |
 | `SHIFT` | 0x01 | `[0]` DIR (0 = MSB-first, 1 = LSB-first), `[5:1]` W-1 (word width 1..32), `[6]` FILL, `[8:7]` PLEN (prefix length 0..3), `[11:9]` PVAL (prefix bits, bit0 sent first), `[12]` AUTOPULL, `[13]` AUTOPUSH, `[14]` SPLIT (split duplex: `in` fills the slot vacated by the last `out` instead of shifting) |
 | `CODER` | 0x02 | `[1:0]` MODE (0 NRZ, 1 NRZI, 2 MAN), `[2]` NRZI_T (data value that causes a transition: 0 for USB), `[3]` IDLE (NRZI line level after `CSYNC`), `[5:4]` STUFF (0 off, 1 "N ones, insert 0" as in USB, 2 "N identical, insert complement" as in CAN), `[9:6]` N, `[10]` INV (invert DOUT) |
 | `CRCPOLY` | 0x03 | Polynomial (normal form without the top bit, or reflected form if REFL) |
@@ -186,7 +186,7 @@ All conditions, stall checks and cross-engine inputs (neighbour FLAGs, the next 
 
 **Line coder, RX** (on each `in` sample *s* of VP0):
 
-- NRZ: `b = s`. NRZI: `b = (s != level) ? NRZI_T : !NRZI_T`, then `level ← s`. MAN: `b = s` (Manchester RX is done in microcode, see `programs/man10_rx.hasm`; a hardware sampler is on the WIP list).
+- NRZ: `b = s`. NRZI: `b = (s != level) ? NRZI_T : !NRZI_T`, then `level ← s`. MAN: `b = s` (Manchester RX is done in microcode, see `programs/man5_rx.hasm`; a hardware sampler is on the WIP list).
 - Destuffing mirrors TX. A bit at run == N is dropped, and the instruction replays. If that bit does not break the run, CERR is set.
 
 **CRC** (when `CRC_EN`, for each non-replayed data bit): normal form uses `fb = b ^ CRC[W-1]`, `CRC = (CRC<<1) & mask`, and `CRC ^= POLY` if fb. Reflected form uses `fb = b ^ CRC[0]`, `CRC >>= 1`, and `CRC ^= POLY` if fb.
@@ -220,7 +220,7 @@ Transaction: `CSn↓`, `cmd[7:0]`, `addr[15:0]`, then 32-bit words MSB-first, th
 
 | Address | Contents |
 |---|---|
-| 0x0000 | ID (RO) = `0x48524D04` |
+| 0x0000 | ID (RO) = `0x48524D05` |
 | 0x0001 | CTRL: `[2:0]` RUN, `[6:4]` GO (one bit per engine; bits 3 and 7 read 0). Writing RUN 0→1 loads PC←ENTRY and resets DLY and the coder. |
 | 0x0002 | STATUS (RO): `[3:0]` IRQ sticky, `[7:4]` TXF empty, `[11:8]` RXF non-empty, `[15:12]` TXF full, `[19:16]` OVF (autopush overflow, sticky). Bit *e* of each nibble is engine *e*; bit 3 of each nibble reads 0. |
 | 0x0003 | IRQ clear: write 1s. `[3:0]` IRQ, `[19:16]` OVF |
@@ -235,7 +235,7 @@ Microcode is **write-only**, and written only while that engine is stopped (writ
 
 ## 8. Microarchitecture notes (for RTL)
 
-- **Fetch.** The SRAM read is synchronous. The next-PC mux output drives the SRAM address directly in the execute cycle, so there is 1 instruction per clock with no bubbles. **Critical path:** SRAM clk→Q, then decode, COND mux, LUT, next-PC mux, then SRAM address setup. All condition sources are registered. Checked pre-layout in all corners: see [`timing.md`](timing.md).
+- **Fetch (v0.5).** The SRAM read is synchronous and the word is latched into an instruction register one clock later; the engine executes from that register. The next-PC mux drives the SRAM address in the tick clock, the following clock (the fetch clock, `FHOLD`) reads the word into the register, and the next tick can execute it, hence the 2-clock minimum period. **Critical paths:** (1) instruction register → decode, COND mux, LUT, next-PC mux → SRAM address setup; (2) instruction register → execute → state registers; (3) SRAM clk→Q → instruction register. v0.4 executed straight from the SRAM output (1 instruction per clock): post-route the SRAM's 5.6 ns slow-corner access time plus execute missed 60 MHz by 3.2 ns at 1.08 V / 125 °C, see [`timing.md`](timing.md).
 - When the engine is stalled or there is no tick, the SRAM re-reads the current PC.
 - **Measured (Yosys, IHP SG13CMOS5L typical lib, v0.4 RTL):** about 920 flip-flops and 6K cells per engine (about 106k µm² including its two FIFOs); the whole chip is about 20.8K cells and 345k µm² of standard cells plus 3 × 49.5k µm² SRAM macros, so about 495k µm² before routing. With 4 engines (v0.3.1, 450k µm² of cells) the first Tiny Tapeout hardening runs did not route: the CMOS5L tile has only Metal2–Metal4 for signals, and Metal3 demand reached 99–132% of capacity. `make synth` reproduces it; area reductions are tracked in `WIP.md`.
 
@@ -280,7 +280,18 @@ bit:  side 01                               ; SCK rising
 .wrap
 ```
 
-## 10. Changes in v0.4 (3 engines, no instruction encoding changes)
+## 10. Changes in v0.5 (2-clock fetch, no instruction encoding changes)
+
+| Change | Why |
+|---|---|
+| Minimum tick period 2 clocks (DIV below 2.0 is treated as 2.0); the first tick after RUN is on the second clock | The microcode SRAM output is registered before it executes. Post-route, 332 of the 342 slow-corner setup violations of v0.4 started at the SRAM output (5.6 ns access at 1.08 V / 125 °C). |
+| No tick on the clock right after a tick (`FHOLD`, compared in lockstep) | Keeps the instruction register valid if DIV is rewritten while an engine runs. With a constant DIV it never delays a tick. |
+| Manchester RX example now 5 Mbit/s (`programs/man5_rx.hasm`, 6 ticks per bit at tick = 2 clocks); TX still reaches 10 Mbit/s (tick = half-bit = 3 clocks) | 10 Mbit/s RX needed a tick every clock. |
+| ID = `0x48524D05` | Host software can tell v0.5 apart. |
+
+Peak engine rate halves (30 M instructions/s at 60 MHz): SPI controller SCK up to 15 MHz (tick = SCK/2), UART RX at 4x oversampling up to 7.5 Mbaud. Every other example program already ran at a tick of several clocks and is unchanged.
+
+## 10a. Changes in v0.4 (3 engines, no instruction encoding changes)
 
 | Change | Why |
 |---|---|
@@ -292,7 +303,7 @@ bit:  side 01                               ; SCK rising
 
 Protocol coverage is unchanged (every program runs on any engine), but at most three run at once: for example a full-duplex UART (2 engines) plus one SPI or I2C engine.
 
-## 10a. Changes in v0.3.1 (RTL bring-up, no encoding changes)
+## 10b. Changes in v0.3.1 (RTL bring-up, no encoding changes)
 
 | Change | Why |
 |---|---|
@@ -302,7 +313,7 @@ Protocol coverage is unchanged (every program runs on any engine), but at most t
 | Host link and engines act on one clock edge with start-of-clock state (model split into `hostlink_pre`/`hostlink_post`) | Matches single-edge RTL; checked in lockstep. |
 | Host link bit counter bounded (wraps 96 → 64) | The model's 32-bit counter would wrap after 2³² bits and re-decode the command; the RTL needs 7 bits instead of 32. |
 
-## 10b. Changes in v0.3
+## 10c. Changes in v0.3
 
 | Change | Why | Evidence |
 |---|---|---|
