@@ -45,7 +45,7 @@ module hermes_core (
   reg [8:0] pincfg [0:14];
 
   // ---------------- internal bus (host link, or test bus when frozen) ----------------
-  wire [15:0] hl_addr;
+  wire [15:0] hl_addr, hl_addr_n;
   wire        hl_we, hl_pop;
   wire [31:0] hl_wdata;
   wire        miso;
@@ -58,7 +58,8 @@ module hermes_core (
   assign tb_rdata = bus_rdata;
 
   hermes_hostlink u_hl (.clk(clk), .rst_n(rst_n), .en(en), .sck(sync2[7]), .csn(sync2[6]),
-                        .mosi(sync2[5]), .bus_addr(hl_addr), .bus_rdata(bus_rdata),
+                        .mosi(sync2[5]), .bus_addr(hl_addr), .bus_addr_n(hl_addr_n),
+                        .bus_rdata(bus_rdata),
                         .bus_we(hl_we), .bus_wdata(hl_wdata), .bus_pop(hl_pop), .miso(miso));
 
   // address decode
@@ -68,6 +69,39 @@ module hermes_core (
   wire       a_cfg  = a_eng && bus_addr[7:5] == 3'd0 && bus_addr[4:0] < 5'd18;
   wire       a_uc   = bus_addr[15:10] == 6'b000100 && bus_addr[9:8] != 2'd3; // 0x1000 .. 0x12ff
   wire       a_pin  = bus_addr[15:4] == 12'h001 && bus_addr[3:0] != 4'hf;
+
+  // ---------------- registered read decode ----------------
+  // The read mux is driven by one-hot selects decoded from the address the host link will
+  // hold next clock, so they always equal the decode of bus_addr: reads are unchanged, but the
+  // long address decode and fan-out no longer sit in front of the read mux (slow-corner timing).
+  // The test bus (tied off on silicon) decodes tb_addr combinationally.
+  localparam integer RS_PIN = 4, RS_FIFO = 19, RS_CFG = 19 + NENG, RSW = 19 + 19 * NENG;
+  function [RSW-1:0] rdec;
+    input [15:0] a;
+    integer k, j;
+    reg eng;
+    reg [1:0] ei;
+    begin
+      rdec = {RSW{1'b0}};
+      eng  = a[15:12] == 4'h0 && a[11:8] >= 4'h1 && a[11:8] <= 4'h3;
+      ei   = a[9:8] - 2'd1;
+      rdec[0] = a == 16'h0000;
+      rdec[1] = a == 16'h0001;
+      rdec[2] = a == 16'h0002;
+      rdec[3] = a == 16'h0004;
+      for (k = 0; k < 15; k = k + 1) rdec[RS_PIN + k] = a[15:4] == 12'h001 && {28'd0, a[3:0]} == k;
+      for (k = 0; k < NENG; k = k + 1) begin
+        rdec[RS_FIFO + k] = eng && {30'd0, ei} == k && a[7:0] == 8'h3f;
+        for (j = 0; j < 18; j = j + 1)
+          rdec[RS_CFG + 18 * k + j] = eng && {30'd0, ei} == k && a[7:5] == 3'd0 && {27'd0, a[4:0]} == j;
+      end
+    end
+  endfunction
+  reg [RSW-1:0] rs_q;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) rs_q <= {{(RSW-1){1'b0}}, 1'b1};   // rdec(0): ID register
+    else        rs_q <= rdec(hl_addr_n);
+  wire [RSW-1:0] rs = tb_frz ? rdec(tb_addr) : rs_q;
 
   // ---------------- engines ----------------
   wire [31:0] e_cfg_rdata [0:NENG-1];
@@ -90,7 +124,7 @@ module hermes_core (
           .clk(clk), .rst_n(rst_n), .en(en), .run(run[g]), .run_start(run_start[g]), .go(go[g]),
           .pads(sync2),
           .cfg_we(bus_we && a_cfg && sel), .cfg_addr(bus_addr[4:0]), .cfg_wdata(bus_wdata),
-          .cfg_rdata(e_cfg_rdata[g]),
+          .cfg_rsel(rs[RS_CFG + 18*g +: 18]), .cfg_rdata(e_cfg_rdata[g]),
           .uc_we(bus_we && a_uc && bus_addr[9:8] == g), .uc_addr(bus_addr[7:0]), .uc_wdata(bus_wdata),
           .txf_hpush(bus_we && a_fifo && sel && !e_rxlink[PREV] && e_txf_n[g] != 3'd4),
           .txf_hdata(bus_wdata),
@@ -119,7 +153,7 @@ module hermes_core (
     end
   end
 
-  // ---------------- bus read (combinational, no side effects) ----------------
+  // ---------------- bus read (one-hot AND-OR on the registered selects, no side effects) ----------------
   wire [31:0] status;
   generate
     for (g = 0; g < 4; g = g + 1) begin : st
@@ -137,15 +171,15 @@ module hermes_core (
   assign status[31:20] = 12'd0;
 
   reg [31:0] rd;
+  integer r;
   always @* begin
-    rd = 32'd0;
-    if (bus_addr == 16'h0000) rd = HERMES_ID;
-    else if (bus_addr == 16'h0001) rd = {24'd0, {(4-NENG){1'b0}}, go, {(4-NENG){1'b0}}, run};
-    else if (bus_addr == 16'h0002) rd = status;
-    else if (bus_addr == 16'h0004) rd = {27'd0, irqpin};
-    else if (a_pin) rd = {23'd0, pincfg[bus_addr[3:0]]};
-    else if (a_fifo) rd = e_rxf_head[a_eidx];
-    else if (a_cfg) rd = e_cfg_rdata[a_eidx];
+    rd = ({32{rs[0]}} & HERMES_ID)
+       | ({32{rs[1]}} & {24'd0, {(4-NENG){1'b0}}, go, {(4-NENG){1'b0}}, run})
+       | ({32{rs[2]}} & status)
+       | ({32{rs[3]}} & {27'd0, irqpin});
+    for (r = 0; r < 15; r = r + 1) rd = rd | ({32{rs[RS_PIN + r]}} & {23'd0, pincfg[r]});
+    for (r = 0; r < NENG; r = r + 1)
+      rd = rd | ({32{rs[RS_FIFO + r]}} & e_rxf_head[r]) | e_cfg_rdata[r];  // cfg_rdata is 0 unless selected
     // microcode is write-only (0)
   end
   assign bus_rdata = rd;

@@ -121,6 +121,21 @@ static unsigned long long g_where_n;
   } while (0)
 #define CMP(name, mv, rv) CMPF(mv, rv, "%s", name)
 
+/* Independent C copy of rdec() in src/hermes_core.v: bit b of the one-hot read select for
+   address a. Layout: 0 ID, 1 CTRL, 2 STATUS, 3 IRQPIN, 4..18 PINCFG, then one FIFO bit per
+   engine, then 18 cfg bits per engine. */
+enum { RS_PIN = 4, RS_FIFO = 19, RS_CFG = 19 + PE_NUM_ENGINES, RS_W = 19 + 19 * PE_NUM_ENGINES };
+static int rs_bit(uint16_t a, int b) {
+  if (b == 0) return a == PE_A_ID;
+  if (b == 1) return a == PE_A_CTRL;
+  if (b == 2) return a == PE_A_STATUS;
+  if (b == 3) return a == PE_A_IRQPIN;
+  if (b < RS_FIFO) return a == PE_A_PINCFG + (b - RS_PIN);
+  if (b < RS_CFG) return a == PE_A_ENG(b - RS_FIFO) + CFG_FIFO;
+  int e = (b - RS_CFG) / 18, k = (b - RS_CFG) % 18;
+  return a == PE_A_ENG(e) + k;
+}
+
 static void compare(LS *l, const pe_chip_t *c) {
   auto *t = l->top;
   auto *r = t->rootp;
@@ -144,6 +159,14 @@ static void compare(LS *l, const pe_chip_t *c) {
   CMP("hl.addr", c->hl.addr, r->hermes_core__DOT__u_hl__DOT__addr);
   CMP("hl.shout", c->hl.shout, r->hermes_core__DOT__u_hl__DOT__shout);
   CMP("hl.miso", c->hl.miso, r->hermes_core__DOT__u_hl__DOT__miso);
+  /* Registered one-hot read decode (rs_q): must equal the decode of the host-link address. */
+  {
+    uint32_t want[3] = {0, 0, 0};
+    for (int b = 0; b < RS_W; b++)
+      if (rs_bit(c->hl.addr, b)) want[b / 32] |= 1u << (b % 32);
+    for (int w = 0; w < 3; w++)
+      CMPF(want[w], (uint32_t)r->hermes_core__DOT__rs_q[w], "rs_q[%d]", w);
+  }
   for (int i = 0; i < PE_NUM_ENGINES; i++) {
     const pe_engine_t *E = &c->e[i];
     Eng *e = eng(l, i);

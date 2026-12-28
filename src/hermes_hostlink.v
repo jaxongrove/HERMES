@@ -11,7 +11,8 @@ module hermes_hostlink (
     input  wire        csn,        // sync2[6]
     input  wire        mosi,       // sync2[5]
     output wire [15:0] bus_addr,   // current address (peek, write and pop all use it)
-    input  wire [31:0] bus_rdata,  // combinational read of bus_addr, no side effects
+    output wire [15:0] bus_addr_n, // value bus_addr takes at the next edge (registered read decode)
+    input  wire [31:0] bus_rdata,  // read of bus_addr (no side effects); decode registered from bus_addr_n
     output wire        bus_we,
     output wire [31:0] bus_wdata,
     output wire        bus_pop,    // commit a FIFO pop at bus_addr
@@ -37,7 +38,12 @@ module hermes_hostlink (
   wire       rd_first = rd_bit && n[4:0] == 5'd1;
   wire       rd_last  = rd_bit && n[4:0] == 5'd0;
 
+  wire       addr_ld  = rise && n == 7'd24;
+  wire       addr_inc = rise && !is_fifo && (wr_word || rd_last);
+  wire [15:0] addr_n  = !en ? addr : addr_ld ? shin_n[15:0] : addr_inc ? addr + 16'd1 : addr;
+
   assign bus_addr  = addr;
+  assign bus_addr_n = addr_n;
   assign bus_we    = en && wr_word;
   assign bus_wdata = shin_n;
   assign bus_pop   = en && rd_first && is_fifo;
@@ -47,6 +53,7 @@ module hermes_hostlink (
       prev_sck <= 1'b0; prev_cs <= 1'b1; nbits <= 7'd0; shin <= 32'd0; shout <= 32'd0;
       cmd <= 8'd0; addr <= 16'd0; miso <= 1'b0;
     end else if (en) begin
+      addr <= addr_n;
       if (csn || prev_cs) begin
         nbits <= 7'd0;
         miso  <= 1'b0;
@@ -54,9 +61,6 @@ module hermes_hostlink (
         shin  <= shin_n;
         nbits <= n;
         if (n == 7'd8) cmd <= shin_n[7:0];
-        else if (n == 7'd24) addr <= shin_n[15:0];
-        else if (wr_word) begin if (!is_fifo) addr <= addr + 16'd1; end
-        else if (rd_last && !is_fifo) addr <= addr + 16'd1;
       end else if (fall && cmd == 8'h03 && nbits >= 7'd32) begin
         if (nbits[4:0] == 5'd0) begin
           shout <= bus_rdata;

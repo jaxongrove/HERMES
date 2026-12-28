@@ -44,10 +44,12 @@ muts = {  # name: (file, original, mutated)
  'flag_nbr':     ('hermes_core.v', ".fprev(e_flag[PREV]), .fnext(e_flag[NEXT]),", ".fprev(e_flag[NEXT]), .fnext(e_flag[PREV]),"),
  'status':       ('hermes_core.v', "assign status[12 + g] = e_txf_n[g] == 3'd4;", "assign status[12 + g] = e_txf_n[g] == 3'd3;"),
  'sync_latency': ('hermes_core.v', "      sync2 <= sync1;\n", "      sync2 <= {uio_in, ui_in};\n"),
- 'hl_autoinc':   ('hermes_hostlink.v', "else if (rd_last && !is_fifo) addr <= addr + 16'd1;", "else if (rd_last) addr <= addr + 16'd1;"),
+ 'hl_autoinc':   ('hermes_hostlink.v', "wire       addr_inc = rise && !is_fifo && (wr_word || rd_last);", "wire       addr_inc = rise && (wr_word ? !is_fifo : rd_last);"),
  'hl_pop':       ('hermes_hostlink.v', "assign bus_pop   = en && rd_first && is_fifo;", "assign bus_pop   = en && rd_last && is_fifo;"),
  'fetch_hold':   ('hermes_engine.v', "wire        tick = run & en & ~fhold & (acc_inc >= period);", "wire        tick = run & en & (acc_inc >= period);"),
  'min_period':   ('hermes_engine.v', "(period_raw < 25'd512) ? 25'd512 : period_raw;", "(period_raw < 25'd256) ? 25'd256 : period_raw;"),
+ 'rsel_stale':   ('hermes_core.v', "else        rs_q <= rdec(hl_addr_n);", "else        rs_q <= rdec(hl_addr);"),
+ 'rsel_cfg':     ('hermes_engine.v', "({32{cfg_rsel[CFG_R1]}} & {16'd0, c_r1})", "({32{cfg_rsel[CFG_R0]}} & {16'd0, c_r1})"),
  'hl_wrap':      ('hermes_hostlink.v', "wire [6:0] n       = (n_inc == 7'd96) ? 7'd64 : n_inc;", "wire [6:0] n       = (n_inc == 7'd96) ? 7'd32 : n_inc;"),
 }
 VROOT = subprocess.run(['verilator', '--getenv', 'VERILATOR_ROOT'], capture_output=True, text=True).stdout.strip() + '/include'
