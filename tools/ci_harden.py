@@ -10,7 +10,8 @@ out in ./tt (as tt-gds-action does). Each stage runs the same LibreLane command 
   post  everything after detailed routing, then the files `tt_tool.py --harden` writes
         afterwards (final/commit_id.json and pdk.json)
   pack  write runs.tar of runs/wokwi for the next job, dropping large files that the latest
-        state no longer references (old ODB/DEF snapshots)
+        state no longer references (old ODB/DEF snapshots); they become empty
+        placeholders, because LibreLane re-loads every finished step and checks its paths exist
 """
 import glob
 import json
@@ -79,7 +80,7 @@ def pack():
         nonlocal dropped
         if ti.isfile() and ti.size > (1 << 20) and os.path.realpath(ti.name) not in keep:
             dropped += ti.size
-            return None
+            ti.size = 0   # keep an empty placeholder: LibreLane checks that old step outputs exist
         return ti
 
     with tarfile.open("runs.tar", "w") as t:
