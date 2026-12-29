@@ -48,8 +48,8 @@ muts = {  # name: (file, original, mutated)
  'hl_pop':       ('hermes_hostlink.v', "assign bus_pop   = en && rd_first && is_fifo;", "assign bus_pop   = en && rd_last && is_fifo;"),
  'fetch_hold':   ('hermes_engine.v', "wire        tick = run & en & ~fhold & (acc_inc >= period);", "wire        tick = run & en & (acc_inc >= period);"),
  'min_period':   ('hermes_engine.v', "(period_raw < 25'd512) ? 25'd512 : period_raw;", "(period_raw < 25'd256) ? 25'd256 : period_raw;"),
- 'rsel_stale':   ('hermes_core.v', "else        rs_q <= rdec(hl_addr_n);", "else        rs_q <= rdec(hl_addr);"),
- 'rsel_cfg':     ('hermes_engine.v', "({32{cfg_rsel[CFG_R1]}} & {16'd0, c_r1})", "({32{cfg_rsel[CFG_R0]}} & {16'd0, c_r1})"),
+ 'rsel_stale':   ('hermes_core.v', "cfg_ra_q <= cfg_hit(hl_addr_n) ? hl_addr_n[4:0] : 5'd31;", "cfg_ra_q <= cfg_hit(hl_addr) ? hl_addr[4:0] : 5'd31;"),
+ 'rsel_eng':     ('hermes_core.v', "for (r = 0; r < NENG; r = r + 1) if (cfg_rs[r]) rd = e_cfg_rdata[r];", "for (r = 0; r < NENG; r = r + 1) if (cfg_rs[r]) rd = e_cfg_rdata[0];"),
  'hl_wrap':      ('hermes_hostlink.v', "wire [6:0] n       = (n_inc == 7'd96) ? 7'd64 : n_inc;", "wire [6:0] n       = (n_inc == 7'd96) ? 7'd32 : n_inc;"),
 }
 VROOT = subprocess.run(['verilator', '--getenv', 'VERILATOR_ROOT'], capture_output=True, text=True).stdout.strip() + '/include'

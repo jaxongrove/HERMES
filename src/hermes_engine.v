@@ -13,7 +13,7 @@ module hermes_engine (
     input  wire        cfg_we,
     input  wire [4:0]  cfg_addr,    // write address
     input  wire [31:0] cfg_wdata,
-    input  wire [17:0] cfg_rsel,    // one-hot read select (registered in the core); 0 = not read
+    input  wire [4:0]  cfg_raddr,   // read address (registered in the core; 31 = none)
     output reg  [31:0] cfg_rdata,
     // microcode write (only while stopped)
     input  wire        uc_we,
@@ -63,25 +63,27 @@ module hermes_engine (
   reg [31:0] c_vpsel;
 
   always @* begin
-    cfg_rdata =
-        ({32{cfg_rsel[CFG_DIV]}} & {8'd0, c_div})
-      | ({32{cfg_rsel[CFG_SHIFT]}} & {17'd0, c_shift})
-      | ({32{cfg_rsel[CFG_CODER]}} & {21'd0, c_coder})
-      | ({32{cfg_rsel[CFG_CRCPOLY]}} & c_crcpoly)
-      | ({32{cfg_rsel[CFG_CRCINIT]}} & c_crcinit)
-      | ({32{cfg_rsel[CFG_CRCXOR]}} & c_crcxor)
-      | ({32{cfg_rsel[CFG_CRCRES]}} & c_crcres)
-      | ({32{cfg_rsel[CFG_CRCCFG]}} & {25'd0, c_crccfg[5], 1'b0, c_crccfg[4:0]})
-      | ({32{cfg_rsel[CFG_MATCH]}} & c_match)
-      | ({32{cfg_rsel[CFG_MMASK]}} & c_mmask)
-      | ({32{cfg_rsel[CFG_R0]}} & {16'd0, c_r0})
-      | ({32{cfg_rsel[CFG_R1]}} & {16'd0, c_r1})
-      | ({32{cfg_rsel[CFG_LUT0]}} & {1'b0, c_lut0})
-      | ({32{cfg_rsel[CFG_LUT1]}} & {1'b0, c_lut1})
-      | ({32{cfg_rsel[CFG_LUTX]}} & {22'd0, c_lutx})
-      | ({32{cfg_rsel[CFG_PCCFG]}} & {4'd0, c_pccfg})
-      | ({32{cfg_rsel[CFG_FIFOCFG]}} & {30'd0, c_rxlink, 1'b0})
-      | ({32{cfg_rsel[CFG_VPSEL]}} & c_vpsel);
+    case (cfg_raddr)
+      CFG_DIV:     cfg_rdata = {8'd0, c_div};
+      CFG_SHIFT:   cfg_rdata = {17'd0, c_shift};
+      CFG_CODER:   cfg_rdata = {21'd0, c_coder};
+      CFG_CRCPOLY: cfg_rdata = c_crcpoly;
+      CFG_CRCINIT: cfg_rdata = c_crcinit;
+      CFG_CRCXOR:  cfg_rdata = c_crcxor;
+      CFG_CRCRES:  cfg_rdata = c_crcres;
+      CFG_CRCCFG:  cfg_rdata = {25'd0, c_crccfg[5], 1'b0, c_crccfg[4:0]};
+      CFG_MATCH:   cfg_rdata = c_match;
+      CFG_MMASK:   cfg_rdata = c_mmask;
+      CFG_R0:      cfg_rdata = {16'd0, c_r0};
+      CFG_R1:      cfg_rdata = {16'd0, c_r1};
+      CFG_LUT0:    cfg_rdata = {1'b0, c_lut0};
+      CFG_LUT1:    cfg_rdata = {1'b0, c_lut1};
+      CFG_LUTX:    cfg_rdata = {22'd0, c_lutx};
+      CFG_PCCFG:   cfg_rdata = {4'd0, c_pccfg};
+      CFG_FIFOCFG: cfg_rdata = {30'd0, c_rxlink, 1'b0};
+      CFG_VPSEL:   cfg_rdata = c_vpsel;
+      default:     cfg_rdata = 32'd0;
+    endcase
   end
   assign rx_dst_link = c_rxlink;
 
