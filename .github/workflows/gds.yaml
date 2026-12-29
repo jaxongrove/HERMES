@@ -1,22 +1,177 @@
 name: gds
 
+# Hardening is split into three jobs (place, detailed route, sign-off) so that each one fits in
+# GitHub's 6 h job limit; detailed routing alone takes 4-5.5 h on a hosted runner. The steps
+# mirror TinyTapeout/tt-gds-action@ttihp27a (same LibreLane command and artifacts), with
+# tools/ci_harden.py adding --to / --from. To go back to the single job, restore the
+# tt-gds-action version of this file from main.
+
 on:
   push:
   workflow_dispatch:
 
+env:
+  PDK: ihp-sg13cmos5l
+  TT_ARGS: --pdk ihp-sg13cmos5l
+
 jobs:
-  gds:
+  place:
     runs-on: ubuntu-26.04
+    timeout-minutes: 120
     steps:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ttihp27a
+      - name: Checkout tt-support-tools repo
+        uses: actions/checkout@v7
         with:
-          pdk: ihp-sg13cmos5l # or ihp-sg13g2
+          repository: TinyTapeout/tt-support-tools
+          ref: main
+          path: tt
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Install tt-support-tools and LibreLane
+        run: |
+          pip install -r tt/requirements.txt
+          pip install librelane==3.1.0
+      - name: Fetch verilog and build config
+        run: ./tt/tt_tool.py --create-user-config $TT_ARGS
+      - name: Synthesis to global routing (LibreLane)
+        run: python3 tools/ci_harden.py pre
+      - name: Pack run directory
+        if: success() || failure()
+        run: python3 tools/ci_harden.py pack
+      - name: Upload run directory
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: run_place
+          path: runs.tar
+          retention-days: 3
+
+  route:
+    needs: place
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Checkout tt-support-tools repo
+        uses: actions/checkout@v7
+        with:
+          repository: TinyTapeout/tt-support-tools
+          ref: main
+          path: tt
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Install tt-support-tools and LibreLane
+        run: |
+          pip install -r tt/requirements.txt
+          pip install librelane==3.1.0
+      - name: Fetch verilog and build config
+        run: ./tt/tt_tool.py --create-user-config $TT_ARGS
+      - name: Download run directory
+        uses: actions/download-artifact@v8
+        with:
+          name: run_place
+      - name: Unpack run directory
+        run: tar xf runs.tar && rm runs.tar
+      - name: Detailed routing (LibreLane)
+        run: python3 tools/ci_harden.py drt
+      - name: Pack run directory
+        if: success() || failure()
+        run: python3 tools/ci_harden.py pack
+      - name: Upload run directory
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: run_route
+          path: runs.tar
+          retention-days: 3
+
+  gds:
+    needs: route
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - name: Install prerequisites
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: librsvg2-bin pngquant ghdl-llvm
+          version: tinytapeout_gds_action
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Checkout tt-support-tools repo
+        uses: actions/checkout@v7
+        with:
+          repository: TinyTapeout/tt-support-tools
+          ref: main
+          path: tt
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Install tt-support-tools and LibreLane
+        run: |
+          pip install -r tt/requirements.txt
+          pip install librelane==3.1.0
+      - name: Fetch verilog and build config
+        run: ./tt/tt_tool.py --create-user-config $TT_ARGS
+      - name: Download run directory
+        uses: actions/download-artifact@v8
+        with:
+          name: run_route
+      - name: Unpack run directory
+        run: tar xf runs.tar && rm runs.tar
+      - name: Sign-off steps (LibreLane)
+        run: python3 tools/ci_harden.py post
+      - name: Show build files (for debugging)
+        run: find runs/wokwi/ -maxdepth 1
+      - name: Yosys warnings
+        run: ./tt/tt_tool.py --print-warnings $TT_ARGS >> $GITHUB_STEP_SUMMARY
+      - name: Routing summary
+        run: ./tt/tt_tool.py --print-stats $TT_ARGS >> $GITHUB_STEP_SUMMARY
+      - name: Cell usage summary
+        run: ./tt/tt_tool.py --print-cell-category $TT_ARGS >> $GITHUB_STEP_SUMMARY
+      - name: Publish build logs
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: GDS_logs
+          path: |
+            src/*
+            runs/wokwi/*
+      - name: Prepare tt_submission artifact
+        run: ./tt/tt_tool.py --create-tt-submission $TT_ARGS
+      - name: Publish tt_submission artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: tt_submission
+          path: |
+            src/*
+            docs/*
+            tt_submission/*
+            info.yaml
+            LICENSE
+      - name: Render PNG from GDS
+        run: './tt/tt_tool.py --create-png $TT_ARGS 2>&1 || echo "WARNING: Failed to render PNG preview from GDS; error $?"'
+      - name: Upload gds_render (png) artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: gds_render
+          path: 'gds_render.png'
 
   precheck:
     needs: gds
